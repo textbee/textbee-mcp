@@ -10,7 +10,7 @@ Three tools, no per-message markup, works with self-hosted textbee instances.
 
 ## Setup
 
-You need a textbee account with a paired Android device and an API key from the [dashboard](https://app.textbee.dev/dashboard). The key has full account access; treat it like a password.
+You need a textbee account with a connected Android device and an API key from the [dashboard](https://app.textbee.dev/dashboard). To connect the device, open the textbee app on the phone and tap **Sign in with textbee** (app 2.11.0 or newer). On older apps, click **Add device** in the dashboard and scan the QR code with the app. The device needs no API key, but this server does. The key has full account access; treat it like a password.
 
 ### claude.ai, Claude Desktop, and the Claude mobile apps (no install)
 

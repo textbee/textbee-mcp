@@ -137,8 +137,8 @@ export function formatDevices(devices: Device[], now: Date = new Date()): string
   if (devices.length === 0) {
     return (
       'This textbee account has no registered devices. Install the textbee Android app on ' +
-      'the phone that should send and receive, pair it via the QR code at ' +
-      'https://textbee.dev/dashboard, then retry.'
+      'the phone that should send and receive, open it and tap Sign in with textbee, then retry. ' +
+      'Older app versions connect with the QR code under Add device at https://textbee.dev/dashboard.'
     )
   }
 
