@@ -717,17 +717,17 @@ describe('webhook tools', () => {
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
-  it('prints the secret when the API answers without a body', async () => {
+  it('does not confirm a create answered without a body, and prints the secret', async () => {
     fetchMock.mockImplementation(async () => new Response(null, { status: 201 }))
-    const out = text(
-      await tool('create_webhook').handler(
-        { delivery_url: 'https://example.com/hook', events: ['MESSAGE_RECEIVED'] },
-        {},
-      ),
+    const result = await tool('create_webhook').handler(
+      { delivery_url: 'https://example.com/hook', events: ['MESSAGE_RECEIVED'] },
+      {},
     )
     const secret = JSON.parse(call(0).init.body as string).signingSecret as string
-    expect(out).toContain('Webhook created.')
-    expect(out).toContain('did not return the webhook details')
+    const out = text(result)
+    expect(result.isError).toBe(true)
+    expect(out).not.toContain('Webhook created.')
+    expect(out).toContain('may have been created anyway')
     expect(out).toContain(`signing_secret: ${secret}`)
   })
 
@@ -779,19 +779,6 @@ describe('webhook tools', () => {
     )
     expect(result.isError).toBe(true)
     expect(text(result)).not.toContain('signing_secret')
-  })
-
-  it('treats a 2xx without a body as a created webhook', async () => {
-    fetchMock.mockImplementation(async () => new Response(null, { status: 204 }))
-    const result = await tool('create_webhook').handler(
-      { delivery_url: 'https://example.com/hook', events: ['MESSAGE_RECEIVED'] },
-      {},
-    )
-    const secret = JSON.parse(call(0).init.body as string).signingSecret as string
-    expect(result.isError).toBeUndefined()
-    expect(text(result)).toContain('Webhook created.')
-    expect(text(result)).toContain(`signing_secret: ${secret}`)
-    expect(text(result)).not.toContain('may have been')
   })
 
   it('reports a list answer that is not a list instead of no webhooks', async () => {
@@ -1336,11 +1323,12 @@ describe('unconfirmed answers', () => {
     expect(text(result)).toContain('Call list_webhooks')
   })
 
-  it('still confirms a write answered without a body', async () => {
+  it('does not confirm an update answered without a body', async () => {
     fetchMock.mockImplementation(async () => new Response(null, { status: 204 }))
     const result = await tool('update_webhook').handler({ webhook_id: 'w1', enabled: false }, {})
-    expect(result.isError).toBeUndefined()
-    expect(text(result)).toContain('Webhook updated.')
+    expect(result.isError).toBe(true)
+    expect(text(result)).not.toContain('Webhook updated.')
+    expect(text(result)).toContain('may have been updated anyway')
   })
 
   it('reports an HTML page from the usage route instead of an unknown plan', async () => {
@@ -1388,6 +1376,19 @@ describe('redirect protocol', () => {
     expect(result.isError).toBe(true)
     expect(fetchMock).toHaveBeenCalledTimes(2)
     expect(text(result)).toContain('redirected the request to http://sms.example.com')
+  })
+
+  it('refuses a same-host target with a user name or password', async () => {
+    fetchMock.mockImplementation(async () =>
+      new Response(null, {
+        status: 307,
+        headers: { location: 'https://user:pw@sms.example.com/api/v1/gateway/devices' },
+      }),
+    )
+    const result = await tool('list_devices').handler(undefined, {})
+    expect(result.isError).toBe(true)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(text(result)).not.toContain('pw')
   })
 
   it('reports an invalid Location as a redirect, not a network error', async () => {

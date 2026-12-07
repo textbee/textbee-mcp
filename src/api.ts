@@ -129,11 +129,10 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 }
 
 /**
- * A 2xx without a body is a success (204, or an empty 201). Any other body
- * must hold the webhook, so a proxy's sign-in page never confirms a write.
+ * The answer must hold the webhook, so an empty body or a proxy's sign-in
+ * page never confirms a write.
  */
-function webhookData(payload: unknown, route: string): Webhook | undefined {
-  if (payload === undefined) return undefined
+function webhookData(payload: unknown, route: string): Webhook {
   const data = isPlainObject(payload) ? payload.data : undefined
   if (!isPlainObject(data)) {
     throw new UnexpectedResponseError(`${route} did not return the webhook.`)
@@ -233,7 +232,7 @@ export class TextbeeApi {
   async createWebhook(
     body: WebhookChanges & { deliveryUrl: string; events: string[]; signingSecret: string },
     signal?: AbortSignal,
-  ): Promise<Webhook | undefined> {
+  ): Promise<Webhook> {
     const payload = await this.request<unknown>('POST', '/webhooks', { body, signal })
     return webhookData(payload, 'POST /webhooks')
   }
@@ -242,7 +241,7 @@ export class TextbeeApi {
     id: string,
     body: WebhookChanges,
     signal?: AbortSignal,
-  ): Promise<Webhook | undefined> {
+  ): Promise<Webhook> {
     const payload = await this.request<unknown>('PATCH', `/webhooks/${encodeURIComponent(id)}`, {
       body,
       signal,
@@ -269,8 +268,11 @@ export class TextbeeApi {
 
       const next = redirectTarget(response.headers.get('location'), current)
       // Compared with the current hop, so https never drops back to http.
+      // A user name or password in the target could hide which host it names.
       const sameHost =
         next !== undefined &&
+        !next.username &&
+        !next.password &&
         next.host === base.host &&
         (next.protocol === current.protocol ||
           (current.protocol === 'http:' && next.protocol === 'https:'))
