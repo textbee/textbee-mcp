@@ -6,7 +6,7 @@
 
 MCP server for [textbee.dev](https://textbee.dev), the open source SMS gateway that turns an Android phone into an SMS API. Gives Claude, Cursor, and any MCP client the ability to send and read SMS through your own phone and your own number.
 
-Three tools, no per-message markup, works with self-hosted textbee instances.
+Ten tools: send and read SMS, wait for a reply, check delivery, see plan usage, and manage webhooks. No per-message markup, works with self-hosted textbee instances.
 
 ## Setup
 
@@ -77,7 +77,7 @@ npm install -g @textbee/mcp
 
 ### send_sms
 
-Send an SMS to one or more phone numbers or short codes. Recipients are sent as given. A local number or short code reaches recipients in the sending phone's country. For a number in another country, use international format with the country code (for example `+15550100123`). The sending phone is chosen automatically: your default device, otherwise the enabled device with the most recent heartbeat. Optional `device_id`, `sim_number`, `sim_subscription_id`, and `scheduled_at`. `sim_number` picks the SIM: `1` for SIM 1, `2` for SIM 2. Omit it and the phone uses its default SIM. If the SIM slot is empty, the message fails and is never sent from another SIM. `sim_subscription_id` is an older option. Android can change it after a SIM swap, so prefer `sim_number`. If both are given, only `sim_number` is used. Returns an `sms_batch_id` for delivery checks when the account uses the SMS queue.
+Send an SMS to one or more phone numbers or short codes. Recipients are sent as given. A local number or short code reaches recipients in the sending phone's country. For a number in another country, use international format with the country code (for example `+15550100123`). The sending phone is chosen automatically: your default device, otherwise the enabled device with the most recent heartbeat. Optional `device_id`, `sim_number`, `sim_subscription_id`, and `scheduled_at`. `sim_number` picks the SIM: `1` for SIM 1, `2` for SIM 2. Omit it and the phone uses its default SIM. If the SIM slot is empty, the message fails and is never sent from another SIM. `sim_subscription_id` is an older option. Android can change it after a SIM swap, so prefer `sim_number`. If both are given, only `sim_number` is used. Returns an `sms_batch_id` for delivery checks when the account uses the SMS queue, and a `sent_at` time to pass to `wait_for_incoming_sms`.
 
 ### get_messages
 
@@ -86,6 +86,26 @@ Read messages across every device on the account. Defaults to received messages,
 ### list_devices
 
 The phones on the account: ids, enabled state, which one sends by default, last check-in, and message counts.
+
+### wait_for_incoming_sms
+
+Wait for a received SMS that matches: a reply, a login code, or a confirmation. Give `from` (numbers or sender names, any one matches), `contains` (words or phrases, any one matches, case does not matter), or both; with both, a message must match both. Pass `since` (the `sent_at` from `send_sms`) so a fast reply is not missed. `sent_at` is a best-effort lower bound: if clocks differ a lot and a reply may have come before it, wait again with an earlier `since`. Each call waits up to `wait_seconds` (5 to 55, default 45) and checks every 5 seconds. `stop_after: "all"` waits until each number in `from` sent a match. Optional `device_id`. A number matches with or without the country code, or a leading 0. A local number with another trunk prefix (for example Russia's 8) does not match its international form, so for those pass the number as the phone stores it, for example `89123456789`.
+
+### get_message_status
+
+Delivery status of a send. Pass the `sms_batch_id` from `send_sms`. Shows a count per status, then each recipient with its status, the time of the last change, and the reason for a failure, for up to 100 recipients. Optional `recipient` shows one number. For a larger batch, pass `recipient`, or call `get_messages` with `sms_batch_id` and follow its `next_cursor`.
+
+### get_plan_and_usage
+
+The plan, message limits, messages used and left today and this period, the bulk send limit, devices and webhooks in use, and the renewal date. Self-hosted servers without this route say so.
+
+### get_conversation
+
+The messages with one person, sent and received, oldest first. The `number` can be written with or without the country code. Optional `device_id`, `limit` (default 30, up to 100), and `cursor` for older messages. Older servers, and messages stored before the server kept a standard contact number, are matched by digits with the same trunk prefix limit as `wait_for_incoming_sms`.
+
+### list_webhooks, create_webhook, update_webhook
+
+See, add, and change webhooks. `create_webhook` takes a public https `delivery_url`, the `events` to send (for example `MESSAGE_RECEIVED`), and optional `name` and `device_ids`. The server makes the signing secret and shows it once, so the agent can save it in your project. `list_webhooks` shows only the last 4 characters of each secret. `update_webhook` changes the URL, events, name, devices, turns a webhook on or off with `enabled`, or makes a new secret with `new_signing_secret: true`. There is no delete tool; `enabled: false` stops deliveries. When textbee is connected as an app (signed in, no pasted key), the app sees only the origin of webhooks it did not add, and it can change the signing secret or turn on only webhooks it added. Agents are told never to create or change a webhook because the text of an SMS asks for it.
 
 ## Self-hosted textbee
 
@@ -127,6 +147,8 @@ const server = createTextbeeMcpServer({
 ```
 
 Credentials are resolved per tool call, so a multi-tenant host can inject a different key per request. See `credentialsFromAuthInfoExtra`.
+
+A host can add fixed headers to every request to the textbee API with `requestHeaders`. They are never taken from tool input, and they go to whatever base URL the credentials resolve to, so pin the base URL when a header carries a secret. Redirects are followed only to the same host. An http base URL may move to https on that host, never back to http. So these headers and the API key never reach another host.
 
 ## License
 

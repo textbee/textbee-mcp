@@ -1,6 +1,6 @@
 {
   "name": "@textbee/mcp",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "mcpName": "io.github.textbee/mcp",
   "description": "MCP server for textbee.dev. Give your AI agent a phone number: send and read SMS through your own Android phone.",
   "license": "MIT",
@@ -41,9 +41,9 @@
     "prepublishOnly": "pnpm run build"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "1.30.0",
+    "@modelcontextprotocol/sdk": "1.32.2",
     "@textbee/sdk": "^0.7.0",
-    "zod": "^4.4.3"
+    "zod": "^4.6.6"
   },
   "devDependencies": {
     "@types/node": "^22",

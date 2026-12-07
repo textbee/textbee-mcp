@@ -86,6 +86,11 @@ export function normalizeBaseUrl(
       `TEXTBEE_BASE_URL must be http or https, got "${url.protocol}".`,
     )
   }
+  // https://api.textbee.dev@evil.example reads like textbee but its host is
+  // evil.example, and url.origin below would drop the part that shows it.
+  if (url.username || url.password) {
+    throw new TextbeeConfigError('TEXTBEE_BASE_URL must not contain a username or password.')
+  }
   if (url.search || url.hash) {
     warn('TEXTBEE_BASE_URL query string and fragment are ignored.')
   }

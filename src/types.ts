@@ -66,6 +66,14 @@ export interface BuildOptions {
    * double-send. Omit for stdio.
    */
   sendDedupe?: SendDedupe | undefined
+  /**
+   * Fixed headers added to every request to the textbee API, for example a
+   * service header from a hosted server. Set by the host, never from tool
+   * input. They go to whatever base URL the credentials resolve to, so a host
+   * that sets a secret here must pin the base URL. The API key and client
+   * headers cannot be overridden. Omit for stdio.
+   */
+  requestHeaders?: Record<string, string> | undefined
 }
 
 export interface ToolAnnotations {
