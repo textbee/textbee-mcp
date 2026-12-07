@@ -2,6 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { buildToolDefinitions } from '../src/tools.js'
 import { staticCredentials } from '../src/credentials.js'
 import { formatDuration } from '../src/wait.js'
+import { VERSION } from '../src/config.js'
+import { readFileSync } from 'node:fs'
+
+const SDK_VERSION: string = JSON.parse(
+  readFileSync(new URL('../node_modules/@textbee/sdk/package.json', import.meta.url), 'utf8'),
+).version
 import type { BuildOptions, ToolResult } from '../src/types.js'
 
 const KEY = 'sk-agent-tools-test-key-000'
@@ -80,6 +86,7 @@ describe('wait_for_incoming_sms input checks', () => {
     [{ from: ['+15550100123'], since: 'yesterday' }, 'since must be an ISO 8601 date-time'],
     [{ from: ['+15550100123'], since: '2026-12-07T10:00:00' }, 'since must be an ISO 8601 date-time'],
     [{ from: ['+15550100123'], since: '2026-11-29T10:00:00Z' }, 'since can be at most 7 days back.'],
+    [{ from: ['+15550100123'], since: '2026-12-07T10:20:00Z' }, 'since is in the future.'],
   ])('rejects %j before any API call', async (input, message) => {
     vi.useFakeTimers({ now: NOW })
     const result = await tool('wait_for_incoming_sms').handler(input, {})
@@ -167,7 +174,8 @@ describe('wait_for_incoming_sms', () => {
     )
     await vi.advanceTimersByTimeAsync(10_000)
     await pending
-    expect(call(1).url.searchParams.get('from')).toBe('2026-12-07T10:13:30.000Z')
+    // 5 s behind the newest message read, never before since.
+    expect(call(1).url.searchParams.get('from')).toBe('2026-12-07T10:13:25.000Z')
   })
 
   it('follows the cursor inside one poll when more pages wait', async () => {
@@ -265,6 +273,62 @@ describe('wait_for_incoming_sms', () => {
     expect(out).toContain('busy or unreachable')
   })
 
+  it('returns soon after the deadline when the last poll hangs', async () => {
+    let calls = 0
+    fetchMock.mockImplementation((_url: URL, init: RequestInit) => {
+      calls++
+      if (calls < 3) return Promise.resolve(page([]))
+      // The poll at the deadline never answers until its signal fires.
+      return new Promise((_resolve, reject) => {
+        init.signal?.addEventListener('abort', () => reject(init.signal?.reason), { once: true })
+      })
+    })
+    let done = false
+    const pending = tool('wait_for_incoming_sms')
+      .handler({ from: ['+15550100123'], wait_seconds: 10 }, {})
+      .then((r) => {
+        done = true
+        return r
+      })
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(calls).toBe(3)
+    expect(done).toBe(false)
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(done).toBe(true)
+    const out = text(await pending)
+    expect(out).toContain('No matching SMS after 12 s')
+    expect(calls).toBe(3)
+  })
+
+  it('does not start another page after the deadline', async () => {
+    let calls = 0
+    fetchMock.mockImplementation(async () => {
+      calls++
+      // Each page takes 4 s and says more pages wait.
+      await new Promise((r) => setTimeout(r, 4_000))
+      return page([received(`m${calls}`, '+15550100999', 'other', '2026-12-07T10:13:00.000Z')], {
+        nextCursor: `c${calls}`,
+        hasMore: true,
+      })
+    })
+    const pending = tool('wait_for_incoming_sms').handler(
+      { from: ['+15550100123'], wait_seconds: 5 },
+      {},
+    )
+    await vi.advanceTimersByTimeAsync(20_000)
+    await pending
+    // Pages start at 0 and 4 s; at 8 s the deadline (5 s) has passed.
+    expect(calls).toBe(2)
+  })
+
+  it('stops at once with the API error on a 403', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse(403, { message: 'This key works only for SMS' }))
+    const result = await tool('wait_for_incoming_sms').handler({ from: ['+15550100123'] }, {})
+    expect(result.isError).toBe(true)
+    expect(text(result)).toContain('This key works only for SMS')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
   it('stops at once with the API error on a 401', async () => {
     fetchMock.mockResolvedValueOnce(jsonResponse(401, { error: 'Unauthorized' }))
     const result = await tool('wait_for_incoming_sms').handler({ from: ['+15550100123'] }, {})
@@ -316,6 +380,34 @@ describe('send_sms sent_at', () => {
     expect(out).toContain(
       'To wait for a reply, call wait_for_incoming_sms with from=[the recipient] and since=sent_at.',
     )
+  })
+
+  it('uses the server clock when it is behind this machine', async () => {
+    vi.useFakeTimers({ now: NOW })
+    fetchMock.mockImplementation(async () =>
+      new Response(JSON.stringify({ data: { successCount: 1, failureCount: 0 } }), {
+        status: 200,
+        headers: { 'content-type': 'application/json', date: 'Mon, 07 Dec 2026 10:13:30 GMT' },
+      }),
+    )
+    const out = text(
+      await tool('send_sms').handler({ message: 'hi', recipients: ['+15550100123'] }, {}),
+    )
+    expect(out).toContain('sent_at: 2026-12-07T10:13:28Z')
+  })
+
+  it('keeps the local clock when the server clock is ahead', async () => {
+    vi.useFakeTimers({ now: NOW })
+    fetchMock.mockImplementation(async () =>
+      new Response(JSON.stringify({ data: { successCount: 1, failureCount: 0 } }), {
+        status: 200,
+        headers: { 'content-type': 'application/json', date: 'Mon, 07 Dec 2026 10:20:00 GMT' },
+      }),
+    )
+    const out = text(
+      await tool('send_sms').handler({ message: 'hi', recipients: ['+15550100123'] }, {}),
+    )
+    expect(out).toContain('sent_at: 2026-12-07T10:13:58Z')
   })
 
   it('prints sent_at on the immediate branch too', async () => {
@@ -387,6 +479,12 @@ describe('get_message_status', () => {
     expect(out.split('\n')[0]).toBe('1 recipient: 1 delivered.')
     expect(out).toContain('id=s3')
     expect(out).not.toContain('id=s1')
+  })
+
+  it('narrows the batch with a search for the recipient', async () => {
+    fetchMock.mockImplementation(async () => page(batch, { total: 3 }))
+    await tool('get_message_status').handler({ sms_batch_id: 'b123', recipient: '+251912345678' }, {})
+    expect(call(0).url.searchParams.get('search')).toBe('912345678')
   })
 
   it('explains an empty batch', async () => {
@@ -557,6 +655,58 @@ describe('webhook tools', () => {
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
+  it('prints the secret when the API answers without the webhook', async () => {
+    fetchMock.mockImplementation(async () => jsonResponse(201, {}))
+    const out = text(
+      await tool('create_webhook').handler(
+        { delivery_url: 'https://example.com/hook', events: ['MESSAGE_RECEIVED'] },
+        {},
+      ),
+    )
+    const secret = JSON.parse(call(0).init.body as string).signingSecret as string
+    expect(out).toContain('Webhook created.')
+    expect(out).toContain('did not return the webhook details')
+    expect(out).toContain(`signing_secret: ${secret}`)
+  })
+
+  it.each([
+    ['a server error', () => jsonResponse(503, { message: 'unavailable' })],
+    ['a lost connection', () => Promise.reject(new TypeError('fetch failed'))],
+  ])('prints the secret after %s, since the webhook may exist', async (_label, respond) => {
+    fetchMock.mockImplementation(async () => respond())
+    const result = await tool('create_webhook').handler(
+      { delivery_url: 'https://example.com/hook', events: ['MESSAGE_RECEIVED'] },
+      {},
+    )
+    const secret = JSON.parse(call(0).init.body as string).signingSecret as string
+    expect(result.isError).toBe(true)
+    expect(text(result)).toContain('may have been created anyway')
+    expect(text(result)).toContain(`signing_secret: ${secret}`)
+  })
+
+  it('prints a new secret after a server error on update', async () => {
+    fetchMock.mockImplementation(async () => jsonResponse(500, { message: 'boom' }))
+    const result = await tool('update_webhook').handler(
+      { webhook_id: 'w1', new_signing_secret: true },
+      {},
+    )
+    const secret = JSON.parse(call(0).init.body as string).signingSecret as string
+    expect(text(result)).toContain('may have been updated anyway')
+    expect(text(result)).toContain(`signing_secret: ${secret}`)
+  })
+
+  it('prints no secret when textbee refused the create', async () => {
+    fetchMock.mockImplementation(async () =>
+      jsonResponse(400, { statusCode: 400, message: 'Invalid event type' }),
+    )
+    const result = await tool('create_webhook').handler(
+      { delivery_url: 'https://example.com/hook', events: ['MESSAGE_RECEIVED'] },
+      {},
+    )
+    expect(result.isError).toBe(true)
+    expect(text(result)).not.toContain('signing_secret')
+  })
+
   it('explains the local address error', async () => {
     fetchMock.mockImplementation(async () => 
       jsonResponse(400, { statusCode: 400, message: 'Delivery URL host is not allowed' }),
@@ -714,6 +864,46 @@ describe('get_conversation', () => {
     expect(out).toContain('No messages with MPESA.')
   })
 
+  it('adds older rows found by digits when the contact filter has no more pages', async () => {
+    const older = { ...sent, _id: 'c1', message: 'Hi', createdAt: '2026-12-01T09:00:00.000Z' }
+    fetchMock
+      .mockResolvedValueOnce(
+        page([
+          { ...reply, contactNumber: '+251912345678' },
+          { ...sent, contactNumber: '+251912345678' },
+        ]),
+      )
+      .mockResolvedValueOnce(page([older, { ...other, createdAt: '2026-12-01T08:00:00.000Z' }]))
+    const out = text(await tool('get_conversation').handler({ number: '0912345678' }, {}))
+    const extra = call(1).url.searchParams
+    expect(extra.get('contact')).toBeNull()
+    expect(extra.get('search')).toBe('912345678')
+    expect(extra.get('to')).toBe('2026-12-07T10:00:00.000Z')
+    expect(extra.get('limit')).toBe('28')
+    expect(out).toContain('3 messages with 0912345678, oldest first.')
+    expect(out.indexOf('id=c1')).toBeLessThan(out.indexOf('id=c2'))
+    expect(out).not.toContain('id=c9')
+    expect(out).toContain('Matched by digits')
+  })
+
+  it('adds no note when no older rows exist by digits', async () => {
+    fetchMock
+      .mockResolvedValueOnce(page([{ ...reply, contactNumber: '+251912345678' }]))
+      .mockResolvedValueOnce(page([]))
+    const out = text(await tool('get_conversation').handler({ number: '0912345678' }, {}))
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(out).toContain('1 message with 0912345678')
+    expect(out).not.toContain('Matched by digits')
+  })
+
+  it('skips the digit search while the contact filter has more pages', async () => {
+    fetchMock.mockResolvedValueOnce(
+      page([{ ...reply, contactNumber: '+251912345678' }], { nextCursor: 'n1', hasMore: true }),
+    )
+    await tool('get_conversation').handler({ number: '0912345678' }, {})
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
   it('passes other errors through', async () => {
     fetchMock.mockImplementation(async () => jsonResponse(401, { error: 'Unauthorized' }))
     const result = await tool('get_conversation').handler({ number: '0912345678' }, {})
@@ -777,6 +967,61 @@ describe('requestHeaders', () => {
     const sent = sentHeaders(0)
     expect(sent['x-api-key']).toBe(KEY)
     expect(sent['user-agent']).toMatch(/^textbee-mcp\//)
+  })
+
+  it('sends the same client header as the SDK, with the SDK version last', async () => {
+    fetchMock.mockImplementation(async () => jsonResponse(200, { data: [] }))
+    await tool('list_devices', { clientName: 'host/1.0.0' }).handler(undefined, {})
+    const expected = `host/1.0.0 textbee-mcp/${VERSION} textbee-js/${SDK_VERSION}`
+    expect(sentHeaders(0)['user-agent']).toBe(expected)
+    expect(sentHeaders(0)['x-sdk-client']).toBe(expected)
+  })
+
+  it.each(['Connection', 'host', 'Transfer-Encoding', 'content-length', 'keep-alive', 'upgrade', 'te', 'trailer', 'Proxy-Authorization'])(
+    'refuses the %s header',
+    (name) => {
+      expect(() => buildToolDefinitions(buildOptions({ requestHeaders: { [name]: 'x' } }))).toThrow(
+        /cannot set/,
+      )
+    },
+  )
+
+  it('never shows a header value in any tool output or error', async () => {
+    const secret = 'hdr-value-sentinel-7c1f'
+    const opts = { requestHeaders: { 'x-textbee-service-secret': secret } }
+    const responses: Array<() => Response | Promise<Response>> = [
+      () => jsonResponse(200, { data: [] }),
+      () => jsonResponse(401, { error: 'Unauthorized' }),
+      () => jsonResponse(403, { message: 'Forbidden' }),
+      () => jsonResponse(500, { message: 'boom' }),
+      () => Promise.reject(new TypeError('fetch failed')),
+    ]
+    const inputs: Record<string, unknown> = {
+      send_sms: { message: 'hi', recipients: ['+15550100123'] },
+      get_messages: {},
+      list_devices: undefined,
+      wait_for_incoming_sms: { from: ['+15550100123'], wait_seconds: 5 },
+      get_message_status: { sms_batch_id: 'b1' },
+      get_plan_and_usage: undefined,
+      list_webhooks: undefined,
+      create_webhook: { delivery_url: 'https://example.com/h', events: ['MESSAGE_RECEIVED'] },
+      update_webhook: { webhook_id: 'w1', new_signing_secret: true },
+      get_conversation: { number: '+15550100123' },
+    }
+    vi.useFakeTimers({ now: NOW })
+    for (const respond of responses) {
+      for (const def of buildToolDefinitions(buildOptions(opts))) {
+        fetchMock.mockReset()
+        fetchMock.mockImplementation(async () => respond())
+        const pending = def.handler(inputs[def.name], {})
+        await vi.advanceTimersByTimeAsync(20_000)
+        const out = text(await pending)
+        expect(out).not.toContain(secret)
+      }
+    }
+    expect(() =>
+      buildToolDefinitions(buildOptions({ requestHeaders: { 'x-ok': `${secret}\r\nx-other: y` } })),
+    ).toThrow(/invalid header: x-ok$/)
   })
 
   it('throws at build time for an invalid header', () => {

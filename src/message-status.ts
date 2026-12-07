@@ -2,7 +2,7 @@ import type { Message } from '@textbee/sdk'
 import { z } from 'zod'
 import { inputError, textResult } from './call-env.js'
 import type { CallEnv } from './call-env.js'
-import { isUsableNumberInput, numberMatches } from './number-match.js'
+import { isSenderName, isUsableNumberInput, numberMatches, searchDigits } from './number-match.js'
 import type { ToolResult } from './types.js'
 
 export const GET_MESSAGE_STATUS_DESCRIPTION =
@@ -34,8 +34,15 @@ export async function getMessageStatus(env: CallEnv, rawInput: unknown): Promise
     return inputError('recipient must be a phone number or short code, for example +15550100123.')
   }
 
+  // With a recipient, the search narrows a large batch to that number first;
+  // the number rule below then drops other numbers the substring also hit.
   const list = await env.api.getMessages(
-    { smsBatchId: batchId, direction: 'sent', limit: BATCH_LIMIT },
+    {
+      smsBatchId: batchId,
+      direction: 'sent',
+      limit: BATCH_LIMIT,
+      ...(recipient ? { search: isSenderName(recipient) ? recipient : searchDigits(recipient) } : {}),
+    },
     env.signal,
   )
 

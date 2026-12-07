@@ -47,6 +47,31 @@ function otherParty(m: Message): string | undefined {
   return messageDirection(m) === 'received' ? m.sender : m.recipient
 }
 
+async function olderByDigits(
+  env: CallEnv,
+  base: MessageQuery,
+  search: string,
+  rows: Message[],
+  matchesNumber: (m: Message) => boolean,
+): Promise<Message[]> {
+  const oldest = rows[rows.length - 1]?.createdAt
+  const room = (base.limit ?? DEFAULT_LIMIT) - rows.length
+  if (!oldest || room <= 0) return []
+  // The contact cursor means nothing to a search, and to already bounds it.
+  const { cursor: _cursor, ...query } = base
+  try {
+    const older = await env.api.getMessages(
+      { ...query, search, to: oldest, limit: room },
+      env.signal,
+    )
+    const shown = new Set(rows.map((m) => m._id))
+    return older.data.filter((m) => !shown.has(m._id) && matchesNumber(m))
+  } catch {
+    // Extra rows only. The contact page is already complete, so it is shown alone.
+    return []
+  }
+}
+
 export async function getConversation(env: CallEnv, rawInput: unknown): Promise<ToolResult> {
   const input = rawInput as { number: string; device_id?: string; limit?: number; cursor?: string }
   const number = input.number.trim()
@@ -78,19 +103,29 @@ export async function getConversation(env: CallEnv, rawInput: unknown): Promise<
     list.data.length > 0 &&
     list.data.every((m) => typeof (m as WithContact).contactNumber === 'string')
 
+  const search = isSenderName(number) ? number : searchDigits(number)
+  const matchesNumber = (m: Message) =>
+    numberMatches(number, otherParty(m), (m as WithContact).contactNumber)
+
   let rows: Message[]
   let page: MessageList
   let fallback = false
   if (honored && list) {
     page = list
     rows = list.data
+    if (!(page.meta.hasMore && page.meta.nextCursor)) {
+      // The contact filter reached its oldest row. Rows stored before
+      // contactNumber existed can still be older, so they are searched by digits.
+      const older = await olderByDigits(env, base, search, rows, matchesNumber)
+      if (older.length > 0) {
+        rows = [...rows, ...older]
+        fallback = true
+      }
+    }
   } else {
     fallback = true
-    const search = isSenderName(number) ? number : searchDigits(number)
     page = await env.api.getMessages({ ...base, search }, env.signal)
-    rows = page.data.filter((m) =>
-      numberMatches(number, otherParty(m), (m as WithContact).contactNumber),
-    )
+    rows = page.data.filter(matchesNumber)
   }
 
   const lines: string[] = []

@@ -3,7 +3,7 @@ import { z } from 'zod'
 import { inputError, textResult } from './call-env.js'
 import type { CallEnv } from './call-env.js'
 import type { Webhook, WebhookChanges } from './api.js'
-import { isTextbeeError } from './errors.js'
+import { errorResult, isTextbeeError } from './errors.js'
 import type { ToolResult } from './types.js'
 
 export const WEBHOOK_EVENTS = [
@@ -112,7 +112,10 @@ function isLocalAddressError(err: unknown): boolean {
 }
 
 /** One webhook as text. The signing secret is always masked, also when the API returns it. */
-export function formatWebhook(w: Webhook): string {
+export function formatWebhook(w: Webhook | undefined): string {
+  if (!w || typeof w !== 'object' || typeof w._id !== 'string') {
+    return 'textbee did not return the webhook details. Call list_webhooks to see them.'
+  }
   const label = w.name?.trim() || 'unnamed'
   const lines = [`- ${w._id}  ${label}`]
   if (w.createdBy?.name) lines.push(`  added by ${w.createdBy.name}`)
@@ -135,6 +138,35 @@ function secretLines(secret: string): string[] {
     'textbee signs each delivery: X-Textbee-Signature is t=<timestamp>,v1=<signature>, where the ' +
       'signature is the hex HMAC-SHA256 of "<timestamp>.<raw body>" with this secret.',
   ]
+}
+
+/**
+ * A timeout, a dropped connection or a server error can come after textbee
+ * saved the change. A 4xx means it did not.
+ */
+function mayHaveApplied(err: unknown): boolean {
+  if (isTextbeeError(err)) return err.status >= 500
+  return err instanceof Error && ['TimeoutError', 'AbortError', 'TypeError'].includes(err.name)
+}
+
+// The secret was sent but the answer was lost. It is printed so it is never
+// lost if textbee did save it.
+function unknownOutcome(
+  env: CallEnv,
+  err: unknown,
+  action: 'created' | 'updated',
+  secret: string,
+): ToolResult {
+  const problem = errorResult(err, { baseUrl: env.baseUrl, logger: env.logger }).content[0]?.text ?? ''
+  return inputError(
+    [
+      problem,
+      `The webhook may have been ${action} anyway. Call list_webhooks to check before you try again.`,
+      `If the change is there (list_webhooks shows a secret ending in ${secret.slice(-4)} when it ` +
+        'shows secrets), this is its signing secret:',
+      ...secretLines(secret),
+    ].join('\n'),
+  )
 }
 
 export async function listWebhooks(env: CallEnv): Promise<ToolResult> {
@@ -173,6 +205,7 @@ export async function createWebhook(env: CallEnv, rawInput: unknown): Promise<To
     )
   } catch (err) {
     if (isLocalAddressError(err)) return inputError(LOCAL_ADDRESS_TEXT)
+    if (mayHaveApplied(err)) return unknownOutcome(env, err, 'created', signingSecret)
     throw err
   }
 
@@ -217,6 +250,9 @@ export async function updateWebhook(env: CallEnv, rawInput: unknown): Promise<To
     webhook = await env.api.updateWebhook(webhookId, changes, env.signal)
   } catch (err) {
     if (isLocalAddressError(err)) return inputError(LOCAL_ADDRESS_TEXT)
+    if (signingSecret && mayHaveApplied(err)) {
+      return unknownOutcome(env, err, 'updated', signingSecret)
+    }
     throw err
   }
 

@@ -234,16 +234,36 @@ export function clientOptions(apiKey: string, baseUrl: string, hostClientName?: 
   return { apiKey, baseUrl, clientName }
 }
 
-// RFC 9110 token characters. A bad name would make every fetch throw.
-const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/
+// Headers that describe one connection or hop, or that fetch sets itself. A
+// host must not set them for every request.
+const HOP_BY_HOP_HEADERS = new Set([
+  'connection',
+  'content-length',
+  'host',
+  'keep-alive',
+  'te',
+  'trailer',
+  'transfer-encoding',
+  'upgrade',
+])
 
 function checkRequestHeaders(headers: Record<string, string> | undefined): Record<string, string> {
   const out: Record<string, string> = {}
-  for (const [name, value] of Object.entries(headers ?? {})) {
-    if (!HEADER_NAME.test(name) || typeof value !== 'string' || /[\r\n\0]/.test(value)) {
+  for (const [rawName, value] of Object.entries(headers ?? {})) {
+    const name = rawName.toLowerCase()
+    if (HOP_BY_HOP_HEADERS.has(name) || name.startsWith('proxy-')) {
+      throw new TypeError(`requestHeaders cannot set the ${name} header`)
+    }
+    try {
+      // Throws on a name or value fetch would reject, so a bad header fails here, once.
+      new Headers({ [rawName]: value })
+    } catch {
       throw new TypeError(`requestHeaders has an invalid header: ${name}`)
     }
-    out[name.toLowerCase()] = value
+    if (typeof value !== 'string') {
+      throw new TypeError(`requestHeaders has an invalid header: ${name}`)
+    }
+    out[name] = value
   }
   return out
 }
@@ -321,12 +341,10 @@ export function buildToolDefinitions(opts: BuildOptions): TextbeeToolDefinition[
       }
     }
 
-    // Taken before the call and moved back 2 s, so a reply that arrives at
-    // once is still at or after it.
-    const sentAt = isoSeconds(Date.now() - 2_000)
+    const localTime = Date.now()
     // No abort signal: a send cut off midway may still go out, and the agent
     // would then not know it.
-    const result = (await env.api.sendSms({
+    const sent = await env.api.sendSms({
       message: input.message,
       recipients,
       ...(deviceId !== undefined ? { deviceId } : {}),
@@ -336,7 +354,12 @@ export function buildToolDefinitions(opts: BuildOptions): TextbeeToolDefinition[
           ? { simSubscriptionId: input.sim_subscription_id }
           : {}),
       ...(input.scheduled_at !== undefined ? { scheduledAt: input.scheduled_at } : {}),
-    })) as Record<string, unknown>
+    })
+    const result = (sent.data ?? {}) as Record<string, unknown>
+    // The earlier of this machine's clock (before the call) and the server's
+    // clock, moved back 2 s, so a reply that arrives at once is still at or
+    // after it even when the two clocks differ.
+    const sentAt = isoSeconds(Math.min(localTime, sent.serverTime ?? localTime) - 2_000)
 
     const segments = countSmsSegments(input.message)
     const segmentNote = `Message is ${input.message.length} chars, ${segments.segments} SMS segment${
@@ -344,7 +367,7 @@ export function buildToolDefinitions(opts: BuildOptions): TextbeeToolDefinition[
     } (${segments.encoding}).`
 
     const lines: string[] = []
-    if (result && typeof result.smsBatchId === 'string') {
+    if (typeof result.smsBatchId === 'string') {
       const recipientCount = Number(result.recipientCount ?? recipients.length)
       lines.push(
         `Accepted for delivery to ${recipientCount} recipient${

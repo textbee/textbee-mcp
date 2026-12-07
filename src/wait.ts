@@ -77,9 +77,19 @@ export const BACKOFF_MS = 10_000
 const DEFAULT_WAIT_SECONDS = 45
 const DEFAULT_SINCE_MS = 2 * 60_000
 const MAX_SINCE_MS = 7 * 24 * 60 * 60_000
+const MAX_FUTURE_SINCE_MS = 5 * 60_000
 const PAGE_LIMIT = 100
+// Up to 500 messages per poll. A busier account catches up on the next poll,
+// since the lower bound only moves past messages already read.
 const MAX_PAGES_PER_POLL = 5
-const POLL_TIMEOUT_MS = 15_000
+const MAX_PAGE_TIMEOUT_MS = 15_000
+const MIN_PAGE_TIMEOUT_MS = 1_000
+// A page started near the deadline may run this long past it, so a call
+// returns within wait_seconds plus about 2 s.
+const DEADLINE_GRACE_MS = 2_000
+// Messages can be stored slightly out of createdAt order. Reading 5 s back
+// catches a late one; the seen set drops repeats.
+const LOWER_BOUND_LAG_MS = 5_000
 
 interface Match {
   message: Message
@@ -115,6 +125,11 @@ export async function waitForIncomingSms(env: CallEnv, rawInput: unknown): Promi
     if (start - parsed > MAX_SINCE_MS) {
       return inputError('since can be at most 7 days back.')
     }
+    if (parsed - start > MAX_FUTURE_SINCE_MS) {
+      return inputError(
+        'since is in the future. Pass the sent_at that send_sms returned, or leave since out.',
+      )
+    }
     sinceMs = parsed
   }
   const sinceText = input.since?.trim() ?? isoSeconds(sinceMs)
@@ -125,7 +140,7 @@ export async function waitForIncomingSms(env: CallEnv, rawInput: unknown): Promi
   const matches: Match[] = []
   const waitingFor = stopAfter === 'all' ? [...new Set(from)] : []
   // Moves forward as messages are read, so a long wait never re-reads old pages.
-  let lowerBound = new Date(sinceMs).toISOString()
+  let lowerBoundMs = sinceMs
   let hadTransientError = false
 
   const consider = (m: Message): boolean => {
@@ -153,23 +168,32 @@ export async function waitForIncomingSms(env: CallEnv, rawInput: unknown): Promi
   }
 
   const poll = async (): Promise<boolean> => {
-    const pollFrom = lowerBound
+    const pollFrom = new Date(lowerBoundMs).toISOString()
     let cursor: string | undefined
     for (let page = 0; page < MAX_PAGES_PER_POLL; page++) {
-      const signals = [AbortSignal.timeout(POLL_TIMEOUT_MS), ...(env.signal ? [env.signal] : [])]
-      const list = await env.api.getMessages(
-        {
-          direction: 'received',
-          from: pollFrom,
-          order: 'asc',
-          limit: PAGE_LIMIT,
-          ...(deviceId ? { deviceIds: [deviceId] } : {}),
-          ...(cursor ? { cursor } : {}),
-        },
-        AbortSignal.any(signals),
+      if (page > 0 && Date.now() >= deadline) return false
+      const timeoutMs = Math.min(
+        MAX_PAGE_TIMEOUT_MS,
+        Math.max(MIN_PAGE_TIMEOUT_MS, deadline + DEADLINE_GRACE_MS - Date.now()),
+      )
+      const list = await withTimeout(timeoutMs, env.signal, (signal) =>
+        env.api.getMessages(
+          {
+            direction: 'received',
+            from: pollFrom,
+            order: 'asc',
+            limit: PAGE_LIMIT,
+            ...(deviceId ? { deviceIds: [deviceId] } : {}),
+            ...(cursor ? { cursor } : {}),
+          },
+          signal,
+        ),
       )
       for (const m of list.data) {
-        if (m.createdAt && m.createdAt > lowerBound) lowerBound = m.createdAt
+        const createdMs = m.createdAt ? Date.parse(m.createdAt) : Number.NaN
+        if (Number.isFinite(createdMs)) {
+          lowerBoundMs = Math.max(lowerBoundMs, createdMs - LOWER_BOUND_LAG_MS)
+        }
         if (seen.has(m._id)) continue
         seen.add(m._id)
         if (consider(m)) return true
@@ -244,6 +268,32 @@ function formatReceived(m: Message, index: number): string {
     `[${index}] ${when}  from ${m.sender ?? 'unknown number'}${device}  id=${m._id}`,
     `    ${messageBody(m)}`,
   ].join('\n')
+}
+
+/**
+ * Runs `fn` with a signal that fires on the client's cancel or after `ms`. A
+ * timeout rejects with a TimeoutError. setTimeout is used instead of
+ * AbortSignal.timeout so tests can drive it with fake timers.
+ */
+async function withTimeout<T>(
+  ms: number,
+  outer: AbortSignal | undefined,
+  fn: (signal: AbortSignal) => Promise<T>,
+): Promise<T> {
+  const controller = new AbortController()
+  const timer = setTimeout(
+    () => controller.abort(new DOMException('The poll timed out.', 'TimeoutError')),
+    ms,
+  )
+  const onAbort = () => controller.abort(outer?.reason)
+  if (outer?.aborted) onAbort()
+  else outer?.addEventListener('abort', onAbort, { once: true })
+  try {
+    return await fn(controller.signal)
+  } finally {
+    clearTimeout(timer)
+    outer?.removeEventListener('abort', onAbort)
+  }
 }
 
 function cancelledResult(sinceText: string): ToolResult {

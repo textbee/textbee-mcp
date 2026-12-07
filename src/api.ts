@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { dirname, join } from 'node:path'
 import { TextbeeError } from '@textbee/sdk'
 import type { Device, MessageList } from '@textbee/sdk'
 import { normalizeBaseUrl } from './config.js'
@@ -9,6 +12,25 @@ import { TextbeeConfigError } from './errors.js'
 // both the same way.
 
 type QueryValue = string | number | undefined
+
+let sdkClientId: string | null | undefined
+
+/**
+ * `textbee-js/<version>`, which the SDK appends to its client headers. The SDK
+ * does not export its package.json, so the file is read next to its entry.
+ */
+export function sdkClientIdPart(): string | undefined {
+  if (sdkClientId === undefined) {
+    try {
+      const entry = createRequire(import.meta.url).resolve('@textbee/sdk')
+      const pkg = JSON.parse(readFileSync(join(dirname(entry), '..', 'package.json'), 'utf8'))
+      sdkClientId = typeof pkg.version === 'string' ? `textbee-js/${pkg.version}` : null
+    } catch {
+      sdkClientId = null
+    }
+  }
+  return sdkClientId ?? undefined
+}
 
 export interface ApiRequestInit {
   query?: Record<string, QueryValue>
@@ -113,16 +135,21 @@ export class TextbeeApi {
     }
     this.#apiKey = options.apiKey
     this.#baseUrl = baseUrl
-    this.#clientName = options.clientName
+    this.#clientName = [options.clientName, sdkClientIdPart()].filter(Boolean).join(' ')
     this.#headers = { ...(options.headers ?? {}) }
   }
 
-  async sendSms(body: SendSmsBody, signal?: AbortSignal): Promise<unknown> {
-    const payload = await this.request<{ data: unknown }>('POST', '/gateway/send-sms', {
+  /** The result plus the server's Date header in ms, when it sent a valid one. */
+  async sendSms(
+    body: SendSmsBody,
+    signal?: AbortSignal,
+  ): Promise<{ data: unknown; serverTime: number | undefined }> {
+    const { payload, response } = await this.#send<{ data: unknown }>('POST', '/gateway/send-sms', {
       body,
       signal,
     })
-    return payload.data
+    const date = Date.parse(response.headers.get('date') ?? '')
+    return { data: payload?.data, serverTime: Number.isFinite(date) ? date : undefined }
   }
 
   async getDevices(signal?: AbortSignal): Promise<Device[]> {
@@ -180,6 +207,14 @@ export class TextbeeApi {
   }
 
   async request<T>(method: string, path: string, init: ApiRequestInit = {}): Promise<T> {
+    return (await this.#send<T>(method, path, init)).payload
+  }
+
+  async #send<T>(
+    method: string,
+    path: string,
+    init: ApiRequestInit,
+  ): Promise<{ payload: T; response: Response }> {
     const url = new URL(`${this.#baseUrl}${path}`)
     for (const [key, value] of Object.entries(init.query ?? {})) {
       if (value !== undefined) url.searchParams.set(key, String(value))
@@ -205,7 +240,7 @@ export class TextbeeApi {
     if (!response.ok) {
       throw new TextbeeError(response.status, errorMessage(payload, response.status), payload)
     }
-    return payload as T
+    return { payload: payload as T, response }
   }
 }
 
