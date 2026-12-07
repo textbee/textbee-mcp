@@ -58,10 +58,11 @@ export function numberMatches(
 }
 
 /**
- * The part of a number to pass as the API's substring `search`: the last 9
- * digits, which appear in the local and the international form alike.
+ * The part of a number to pass as the API's substring `search`: the last 7
+ * digits. Every stored number numberMatches accepts contains them, since the
+ * shorter of two matching numbers has at least 7 digits.
  */
 export function searchDigits(input: string): string {
   const digits = numberDigits(input)
-  return digits.length > 9 ? digits.slice(-9) : digits
+  return digits.length > MIN_ENDING_DIGITS ? digits.slice(-MIN_ENDING_DIGITS) : digits
 }

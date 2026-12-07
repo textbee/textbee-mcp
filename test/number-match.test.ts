@@ -75,9 +75,12 @@ describe('input helpers', () => {
     expect(isUsableNumberInput('MYBANK')).toBe(true)
   })
 
-  it('searches by the last 9 digits', () => {
-    expect(searchDigits('+251912345678')).toBe('912345678')
-    expect(searchDigits('0912345678')).toBe('912345678')
+  it('searches by the last 7 digits, which every matching stored number contains', () => {
+    expect(searchDigits('+251912345678')).toBe('2345678')
+    expect(searchDigits('0912345678')).toBe('2345678')
     expect(searchDigits('8080')).toBe('8080')
+    // A 7-digit stored number that matches still contains the search term.
+    expect(numberMatches('+15551234567', '1234567')).toBe(true)
+    expect('1234567').toContain(searchDigits('+15551234567'))
   })
 })

@@ -87,6 +87,8 @@ describe('wait_for_incoming_sms input checks', () => {
     [{ from: ['+15550100123'], since: '2026-12-07T10:00:00' }, 'since must be an ISO 8601 date-time'],
     [{ from: ['+15550100123'], since: '2026-11-29T10:00:00Z' }, 'since can be at most 7 days back.'],
     [{ from: ['+15550100123'], since: '2026-12-07T10:20:00Z' }, 'since is in the future.'],
+    [{ from: ['+15550100123'], since: '2026-11-31T10:00:00Z' }, 'since must be an ISO 8601 date-time'],
+    [{ from: ['+15550100123'], since: '2026-02-29' }, 'since must be an ISO 8601 date-time'],
   ])('rejects %j before any API call', async (input, message) => {
     vi.useFakeTimers({ now: NOW })
     const result = await tool('wait_for_incoming_sms').handler(input, {})
@@ -194,6 +196,29 @@ describe('wait_for_incoming_sms', () => {
     expect(call(1).url.searchParams.get('cursor')).toBe('c2')
     expect(call(1).url.searchParams.get('from')).toBe(call(0).url.searchParams.get('from'))
     expect(text(result)).toContain('id=m2')
+  })
+
+  it('continues a backlog larger than one poll from where it stopped', async () => {
+    let n = 0
+    fetchMock.mockImplementation(async (url: URL) => {
+      n++
+      const params = new URL(String(url)).searchParams
+      if (n <= 5) {
+        // Five full pages, all stored in the same second, more waiting.
+        return page(
+          [received(`b${n}`, '+15550100999', 'burst', '2026-12-07T10:13:59.000Z')],
+          { nextCursor: `c${n}`, hasMore: true },
+        )
+      }
+      expect(params.get('cursor')).toBe('c5')
+      expect(params.get('from')).toBe(call(0).url.searchParams.get('from'))
+      return page([received('m1', '+15550100123', 'reply', '2026-12-07T10:14:01.000Z')])
+    })
+    const pending = tool('wait_for_incoming_sms').handler({ from: ['+15550100123'] }, {})
+    await vi.advanceTimersByTimeAsync(5_000)
+    const out = text(await pending)
+    expect(n).toBe(6)
+    expect(out).toContain('id=m1')
   })
 
   it('polls every 5 s and reports the timeout with the next step', async () => {
@@ -468,7 +493,10 @@ describe('get_message_status', () => {
     fetchMock.mockImplementation(async () => page(batch, { total: 250 }))
     const out = text(await tool('get_message_status').handler({ sms_batch_id: 'b123' }, {}))
     expect(out).toContain('250 recipients:')
-    expect(out).toContain('Showing 3 of 250.')
+    expect(out).toContain(
+      'Showing 3 of 250. For the rest, call get_message_status with recipient, or get_messages ' +
+        'with sms_batch_id="b123" and follow its next_cursor.',
+    )
   })
 
   it('shows one recipient in any common form', async () => {
@@ -484,7 +512,7 @@ describe('get_message_status', () => {
   it('narrows the batch with a search for the recipient', async () => {
     fetchMock.mockImplementation(async () => page(batch, { total: 3 }))
     await tool('get_message_status').handler({ sms_batch_id: 'b123', recipient: '+251912345678' }, {})
-    expect(call(0).url.searchParams.get('search')).toBe('912345678')
+    expect(call(0).url.searchParams.get('search')).toBe('2345678')
   })
 
   it('explains an empty batch', async () => {
@@ -894,7 +922,7 @@ describe('get_conversation', () => {
     const result = await tool('get_conversation').handler({ number: '+251912345678', limit: 50 }, {})
     const second = call(1).url.searchParams
     expect(second.get('contact')).toBeNull()
-    expect(second.get('search')).toBe('912345678')
+    expect(second.get('search')).toBe('2345678')
     expect(second.get('limit')).toBe('50')
     const out = text(result)
     expect(out).toContain('2 messages with +251912345678')
@@ -908,7 +936,7 @@ describe('get_conversation', () => {
       .mockResolvedValueOnce(page([reply, sent]))
     const out = text(await tool('get_conversation').handler({ number: '0912345678' }, {}))
     expect(fetchMock).toHaveBeenCalledTimes(2)
-    expect(call(1).url.searchParams.get('search')).toBe('912345678')
+    expect(call(1).url.searchParams.get('search')).toBe('2345678')
     expect(out).toContain('2 messages with 0912345678')
     expect(out).toContain('Matched by digits')
   })
@@ -933,7 +961,7 @@ describe('get_conversation', () => {
     const out = text(await tool('get_conversation').handler({ number: '0912345678' }, {}))
     const extra = call(1).url.searchParams
     expect(extra.get('contact')).toBeNull()
-    expect(extra.get('search')).toBe('912345678')
+    expect(extra.get('search')).toBe('2345678')
     expect(extra.get('to')).toBe('2026-12-07T10:00:00.000Z')
     expect(extra.get('limit')).toBe('28')
     expect(out).toContain('3 messages with 0912345678, oldest first.')
@@ -950,6 +978,17 @@ describe('get_conversation', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2)
     expect(out).toContain('1 message with 0912345678')
     expect(out).not.toContain('Matched by digits')
+  })
+
+  it('warns when the older digit search fails, and still shows the contact page', async () => {
+    fetchMock
+      .mockResolvedValueOnce(page([{ ...reply, contactNumber: '+251912345678' }]))
+      .mockResolvedValueOnce(jsonResponse(503, { message: 'unavailable' }))
+    const result = await tool('get_conversation').handler({ number: '0912345678' }, {})
+    const out = text(result)
+    expect(result.isError).toBeUndefined()
+    expect(out).toContain('1 message with 0912345678')
+    expect(out).toContain('Older messages stored in another number format could not be checked.')
   })
 
   it('skips the digit search while the contact filter has more pages', async () => {
@@ -1007,6 +1046,38 @@ describe('requestHeaders', () => {
       expect(sentHeaders(i)['x-textbee-service-secret']).toBe('service-secret-value')
       expect(sentHeaders(i)['x-api-key']).toBe(KEY)
     })
+  })
+
+  it('does not follow redirects when host headers are set', async () => {
+    fetchMock.mockImplementation(async () => jsonResponse(200, { data: [] }))
+    await tool('list_devices', { requestHeaders: headers }).handler(undefined, {})
+    expect(call(0).init.redirect).toBe('manual')
+    fetchMock.mockReset()
+    fetchMock.mockImplementation(async () =>
+      new Response(null, { status: 307, headers: { location: 'https://other.example/x' } }),
+    )
+    const result = await tool('list_devices', { requestHeaders: headers }).handler(undefined, {})
+    expect(result.isError).toBe(true)
+    expect(text(result)).toContain('307')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the default redirect handling without host headers', async () => {
+    fetchMock.mockImplementation(async () => jsonResponse(200, { data: [] }))
+    await tool('list_devices').handler(undefined, {})
+    expect(call(0).init.redirect).toBeUndefined()
+  })
+
+  it('refuses a base URL with a user name before it can hide the real host', async () => {
+    const result = await buildToolDefinitions({
+      credentials: () => ({ apiKey: KEY, baseUrl: 'https://api.textbee.dev@evil.example' }),
+      logger: silentLogger,
+    })
+      .find((t) => t.name === 'list_devices')!
+      .handler(undefined, {})
+    expect(result.isError).toBe(true)
+    expect(text(result)).toContain('must not contain a username or password')
+    expect(fetchMock).not.toHaveBeenCalled()
   })
 
   it('is absent when the option is not set', async () => {

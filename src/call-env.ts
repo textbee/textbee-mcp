@@ -35,6 +35,10 @@ const DATETIME_WITH_OFFSET =
 export function parseIsoTime(value: string): number | undefined {
   const raw = value.trim()
   if (!DATE_ONLY.test(raw) && !DATETIME_WITH_OFFSET.test(raw)) return undefined
+  // Date.parse moves 2026-11-31 to 2026-12-01, so the date is checked first.
+  const [year, month, day] = raw.slice(0, 10).split('-').map(Number) as [number, number, number]
+  const calendar = new Date(Date.UTC(year, month - 1, day))
+  if (calendar.getUTCMonth() !== month - 1 || calendar.getUTCDate() !== day) return undefined
   const ms = Date.parse(raw.replace(' ', 'T'))
   return Number.isFinite(ms) ? ms : undefined
 }

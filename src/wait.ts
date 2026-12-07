@@ -79,8 +79,8 @@ const DEFAULT_SINCE_MS = 2 * 60_000
 const MAX_SINCE_MS = 7 * 24 * 60 * 60_000
 const MAX_FUTURE_SINCE_MS = 5 * 60_000
 const PAGE_LIMIT = 100
-// Up to 500 messages per poll. A busier account catches up on the next poll,
-// since the lower bound only moves past messages already read.
+// Up to 500 messages per poll. A larger backlog is read on the next poll from
+// where this one stopped.
 const MAX_PAGES_PER_POLL = 5
 const MAX_PAGE_TIMEOUT_MS = 15_000
 const MIN_PAGE_TIMEOUT_MS = 1_000
@@ -167,11 +167,19 @@ export async function waitForIncomingSms(env: CallEnv, rawInput: unknown): Promi
     return waitingFor.length === 0
   }
 
+  // Where an unfinished backlog continues. The same from bound must go with
+  // its cursor, so a burst larger than one poll is never read twice.
+  let backlog: { from: string; cursor: string } | undefined
+
   const poll = async (): Promise<boolean> => {
-    const pollFrom = new Date(lowerBoundMs).toISOString()
-    let cursor: string | undefined
+    const pollFrom = backlog?.from ?? new Date(lowerBoundMs).toISOString()
+    let cursor = backlog?.cursor
+    backlog = undefined
     for (let page = 0; page < MAX_PAGES_PER_POLL; page++) {
-      if (page > 0 && Date.now() >= deadline) return false
+      if (page > 0 && Date.now() >= deadline) {
+        if (cursor) backlog = { from: pollFrom, cursor }
+        return false
+      }
       const timeoutMs = Math.min(
         MAX_PAGE_TIMEOUT_MS,
         Math.max(MIN_PAGE_TIMEOUT_MS, deadline + DEADLINE_GRACE_MS - Date.now()),
@@ -201,6 +209,7 @@ export async function waitForIncomingSms(env: CallEnv, rawInput: unknown): Promi
       if (!list.meta.hasMore || !list.meta.nextCursor) return false
       cursor = list.meta.nextCursor
     }
+    if (cursor) backlog = { from: pollFrom, cursor }
     return false
   }
 

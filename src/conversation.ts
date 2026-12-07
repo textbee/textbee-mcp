@@ -53,7 +53,7 @@ async function olderByDigits(
   search: string,
   rows: Message[],
   matchesNumber: (m: Message) => boolean,
-): Promise<Message[]> {
+): Promise<Message[] | undefined> {
   const oldest = rows[rows.length - 1]?.createdAt
   const room = (base.limit ?? DEFAULT_LIMIT) - rows.length
   if (!oldest || room <= 0) return []
@@ -67,8 +67,8 @@ async function olderByDigits(
     const shown = new Set(rows.map((m) => m._id))
     return older.data.filter((m) => !shown.has(m._id) && matchesNumber(m))
   } catch {
-    // Extra rows only. The contact page is already complete, so it is shown alone.
-    return []
+    // Extra rows only: the complete contact page is still shown, with a warning.
+    return undefined
   }
 }
 
@@ -110,6 +110,7 @@ export async function getConversation(env: CallEnv, rawInput: unknown): Promise<
   let rows: Message[]
   let page: MessageList
   let fallback = false
+  let olderUnchecked = false
   if (honored && list) {
     page = list
     rows = list.data
@@ -117,7 +118,9 @@ export async function getConversation(env: CallEnv, rawInput: unknown): Promise<
       // The contact filter reached its oldest row. Rows stored before
       // contactNumber existed can still be older, so they are searched by digits.
       const older = await olderByDigits(env, base, search, rows, matchesNumber)
-      if (older.length > 0) {
+      if (older === undefined) {
+        olderUnchecked = true
+      } else if (older.length > 0) {
         rows = [...rows, ...older]
         fallback = true
       }
@@ -141,6 +144,13 @@ export async function getConversation(env: CallEnv, rawInput: unknown): Promise<
   if (fallback) {
     lines.push('')
     lines.push(FALLBACK_NOTE)
+  }
+  if (olderUnchecked) {
+    lines.push('')
+    lines.push(
+      'Older messages stored in another number format could not be checked. Call ' +
+        'get_conversation again to retry.',
+    )
   }
   if (page.meta.nextCursor && page.meta.hasMore !== false) {
     lines.push('')

@@ -80,7 +80,10 @@ export async function getMessageStatus(env: CallEnv, rawInput: unknown): Promise
   const total = recipient ? rows.length : (list.meta.total ?? rows.length)
   const lines = [`${total} recipient${total === 1 ? '' : 's'}: ${summary}.`]
   if (!recipient && total > rows.length) {
-    lines.push(`Showing ${rows.length} of ${total}.`)
+    lines.push(
+      `Showing ${rows.length} of ${total}. For the rest, call get_message_status with recipient, ` +
+        `or get_messages with sms_batch_id="${batchId}" and follow its next_cursor.`,
+    )
   }
   lines.push('')
   for (const m of rows) lines.push(...statusLines(m))

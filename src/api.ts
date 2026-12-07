@@ -124,21 +124,19 @@ export class TextbeeApi {
   readonly #baseUrl: string
   readonly #clientName: string
   readonly #headers: Record<string, string>
+  readonly #hasHostHeaders: boolean
 
   constructor(options: ApiClientOptions) {
     if (!options.apiKey) {
       throw new TextbeeConfigError('No textbee API key for this request.')
     }
+    // Throws on a user name or password in the URL, before they are dropped.
     const baseUrl = normalizeBaseUrl(options.baseUrl)
-    const parsed = new URL(baseUrl)
-    // https://api.textbee.dev@evil.example reads like textbee but sends the key elsewhere.
-    if (parsed.username || parsed.password) {
-      throw new TextbeeConfigError('The textbee base URL must not contain a username or password.')
-    }
     this.#apiKey = options.apiKey
     this.#baseUrl = baseUrl
     this.#clientName = [options.clientName, sdkClientIdPart()].filter(Boolean).join(' ')
     this.#headers = { ...(options.headers ?? {}) }
+    this.#hasHostHeaders = Object.keys(this.#headers).length > 0
   }
 
   /** The result plus the server's Date header in ms, when it sent a valid one. */
@@ -234,6 +232,9 @@ export class TextbeeApi {
     const response = await fetch(url, {
       method,
       headers,
+      // A redirect keeps custom headers, so host headers could reach another
+      // origin. With them set, a 3xx is returned as an error instead.
+      ...(this.#hasHostHeaders ? { redirect: 'manual' as const } : {}),
       ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
       ...(init.signal ? { signal: init.signal } : {}),
     })

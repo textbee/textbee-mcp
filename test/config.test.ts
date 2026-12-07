@@ -6,6 +6,15 @@ import {
 } from '../src/config.js'
 import { TextbeeConfigError } from '../src/errors.js'
 
+describe('normalizeBaseUrl userinfo', () => {
+  it.each(['https://api.textbee.dev@evil.example', 'https://user:pass@sms.example.com'])(
+    'rejects %s',
+    (raw) => {
+      expect(() => normalizeBaseUrl(raw)).toThrow(/username or password/)
+    },
+  )
+})
+
 describe('normalizeBaseUrl', () => {
   const cases: Array<[input: string | undefined, expected: string, warns: boolean]> = [
     [undefined, 'https://api.textbee.dev/api/v1', false],
