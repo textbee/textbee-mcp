@@ -40,6 +40,13 @@ function describeError(err: unknown, ctx: ErrorContext): string {
     return describeApiError(err, ctx)
   }
 
+  if (err instanceof Error && err.name === 'UnexpectedResponseError') {
+    return (
+      `textbee answered with something other than the expected data: ${err.message} ` +
+      `Base URL in use: ${ctx.baseUrl}. If self-hosting, check that TEXTBEE_BASE_URL points at the textbee API.`
+    )
+  }
+
   if (err instanceof Error) {
     // AbortSignal.timeout rejects fetch with a DOMException named TimeoutError;
     // an explicit abort is named AbortError.

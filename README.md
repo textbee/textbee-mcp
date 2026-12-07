@@ -89,7 +89,7 @@ The phones on the account: ids, enabled state, which one sends by default, last 
 
 ### wait_for_incoming_sms
 
-Wait for a received SMS that matches: a reply, a login code, or a confirmation. Give `from` (numbers or sender names, any one matches), `contains` (words or phrases, any one matches, case does not matter), or both; with both, a message must match both. Pass `since` (the `sent_at` from `send_sms`) so a fast reply is not missed. Each call waits up to `wait_seconds` (5 to 55, default 45) and checks every 5 seconds. `stop_after: "all"` waits until each number in `from` sent a match. Optional `device_id`. A number matches with or without the country code, or a leading 0. A local number with another trunk prefix (for example Russia's 8) may not match its international form, so pass the number as the sender writes it or in international format.
+Wait for a received SMS that matches: a reply, a login code, or a confirmation. Give `from` (numbers or sender names, any one matches), `contains` (words or phrases, any one matches, case does not matter), or both; with both, a message must match both. Pass `since` (the `sent_at` from `send_sms`) so a fast reply is not missed. `sent_at` is a best-effort lower bound: if clocks differ a lot and a reply may have come before it, wait again with an earlier `since`. Each call waits up to `wait_seconds` (5 to 55, default 45) and checks every 5 seconds. `stop_after: "all"` waits until each number in `from` sent a match. Optional `device_id`. A number matches with or without the country code, or a leading 0. A local number with another trunk prefix (for example Russia's 8) may not match its international form, so pass the number as the sender writes it or in international format.
 
 ### get_message_status
 

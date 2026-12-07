@@ -380,7 +380,10 @@ export function buildToolDefinitions(opts: BuildOptions): TextbeeToolDefinition[
         `Check per-recipient delivery with get_message_status sms_batch_id="${result.smsBatchId}". ` +
           'Status delivered rarely changes. failed and unknown can still change.',
       )
-    } else {
+    } else if (
+      typeof result.successCount === 'number' ||
+      typeof result.failureCount === 'number'
+    ) {
       const immediate = result as { successCount?: number; failureCount?: number }
       const success = immediate.successCount ?? 0
       const failure = immediate.failureCount ?? 0
@@ -390,6 +393,19 @@ export function buildToolDefinitions(opts: BuildOptions): TextbeeToolDefinition[
         'This textbee server is not using the SMS queue, so there is no sms_batch_id to ' +
           'look up. Confirm delivery with get_messages direction="sent" or on the receiving phone.',
       )
+    } else {
+      // Not recorded for dedupe: nothing confirms what happened.
+      return {
+        isError: true,
+        content: [
+          {
+            type: 'text',
+            text:
+              'textbee answered without a send result, so this send could not be confirmed. ' +
+              'It may still go out. Check get_messages direction="sent" before you send again.',
+          },
+        ],
+      }
     }
     lines.push(`sent_at: ${sentAt}`)
     lines.push(

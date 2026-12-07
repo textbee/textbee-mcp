@@ -3,7 +3,7 @@ import { z } from 'zod'
 import { inputError, textResult } from './call-env.js'
 import type { CallEnv } from './call-env.js'
 import type { Webhook, WebhookChanges } from './api.js'
-import { errorResult, isTextbeeError } from './errors.js'
+import { isTextbeeError } from './errors.js'
 import type { ToolResult } from './types.js'
 
 export const WEBHOOK_EVENTS = [
@@ -128,7 +128,7 @@ export function formatWebhook(w: Webhook | undefined): string {
   )
   lines.push(`  events: ${w.events?.length ? w.events.join(', ') : 'none'}`)
   lines.push(`  devices: ${w.deviceIds?.length ? w.deviceIds.join(', ') : 'all'}`)
-  lines.push(`  ${w.isActive === false ? 'off' : 'on'}`)
+  if (typeof w.isActive === 'boolean') lines.push(`  ${w.isActive ? 'on' : 'off'}`)
   lines.push(
     `  deliveries: ${w.successfulDeliveryCount ?? 0} succeeded, ${w.deliveryFailureCount ?? 0} failed`,
   )
@@ -155,24 +155,29 @@ function mayHaveApplied(err: unknown): boolean {
   return err instanceof Error && ['TimeoutError', 'AbortError', 'TypeError'].includes(err.name)
 }
 
-// The secret was sent but the answer was lost. It is printed so it is never
-// lost if textbee did save it.
+// The change was sent but the answer was lost, so it may have been saved. A
+// new secret is printed so it is never lost if textbee did save it.
 function unknownOutcome(
-  env: CallEnv,
   err: unknown,
   action: 'created' | 'updated',
-  secret: string,
+  secret: string | undefined,
 ): ToolResult {
-  const problem = errorResult(err, { baseUrl: env.baseUrl, logger: env.logger }).content[0]?.text ?? ''
-  return inputError(
-    [
-      problem,
-      `The webhook may have been ${action} anyway. Call list_webhooks to check before you try again.`,
+  const cause = isTextbeeError(err)
+    ? `textbee answered ${err.status} before it confirmed the change.`
+    : 'The connection to textbee ended before it confirmed the change.'
+  const lines = [
+    cause,
+    `The webhook may have been ${action} anyway. Call list_webhooks to check whether the ` +
+      'change is there before you try again.',
+  ]
+  if (secret) {
+    lines.push(
       `If the change is there (list_webhooks shows a secret ending in ${secret.slice(-4)} when it ` +
         'shows secrets), this is its signing secret:',
       ...secretLines(secret),
-    ].join('\n'),
-  )
+    )
+  }
+  return inputError(lines.join('\n'))
 }
 
 export async function listWebhooks(env: CallEnv): Promise<ToolResult> {
@@ -197,21 +202,19 @@ export async function createWebhook(env: CallEnv, rawInput: unknown): Promise<To
 
   const signingSecret = newSigningSecret()
   const name = input.name?.trim()
-  let webhook: Webhook
+  let webhook: Webhook | undefined
   try {
-    webhook = await env.api.createWebhook(
-      {
-        deliveryUrl: input.delivery_url.trim(),
-        events: [...new Set(input.events)],
-        signingSecret,
-        ...(name ? { name } : {}),
-        ...(input.device_ids?.length ? { deviceIds: input.device_ids } : {}),
-      },
-      env.signal,
-    )
+    // No abort signal: see updateWebhook below.
+    webhook = await env.api.createWebhook({
+      deliveryUrl: input.delivery_url.trim(),
+      events: [...new Set(input.events)],
+      signingSecret,
+      ...(name ? { name } : {}),
+      ...(input.device_ids?.length ? { deviceIds: input.device_ids } : {}),
+    })
   } catch (err) {
     if (isLocalAddressError(err)) return inputError(LOCAL_ADDRESS_TEXT)
-    if (mayHaveApplied(err)) return unknownOutcome(env, err, 'created', signingSecret)
+    if (mayHaveApplied(err)) return unknownOutcome(err, 'created', signingSecret)
     throw err
   }
 
@@ -251,9 +254,11 @@ export async function updateWebhook(env: CallEnv, rawInput: unknown): Promise<To
     )
   }
 
-  let webhook: Webhook
+  let webhook: Webhook | undefined
   try {
-    webhook = await env.api.updateWebhook(webhookId, changes, env.signal)
+    // No abort signal, as for send_sms: a write cut off midway may still be
+    // saved, and a new secret would then never reach the caller.
+    webhook = await env.api.updateWebhook(webhookId, changes)
   } catch (err) {
     if (isLocalAddressError(err)) return inputError(LOCAL_ADDRESS_TEXT)
     // A connected app may not change the secret of, or turn on, a webhook it
@@ -264,9 +269,7 @@ export async function updateWebhook(env: CallEnv, rawInput: unknown): Promise<To
           'The user can make this change under Webhooks in the textbee dashboard.',
       )
     }
-    if (signingSecret && mayHaveApplied(err)) {
-      return unknownOutcome(env, err, 'updated', signingSecret)
-    }
+    if (mayHaveApplied(err)) return unknownOutcome(err, 'updated', signingSecret)
     throw err
   }
 

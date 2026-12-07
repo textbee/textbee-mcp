@@ -119,6 +119,19 @@ export interface WebhookChanges {
   signingSecret?: string
 }
 
+/** A 2xx answer that is not the JSON the route returns, for example a proxy's HTML page. */
+export class UnexpectedResponseError extends Error {
+  override name = 'UnexpectedResponseError'
+}
+
+function listData<T>(payload: unknown, route: string): T[] {
+  const data = (payload as { data?: unknown } | undefined)?.data
+  if (!Array.isArray(data)) {
+    throw new UnexpectedResponseError(`${route} did not return a list.`)
+  }
+  return data as T[]
+}
+
 export class TextbeeApi {
   readonly #apiKey: string
   readonly #baseUrl: string
@@ -174,8 +187,8 @@ export class TextbeeApi {
       signal,
     })
     return {
-      data: Array.isArray(list?.data) ? list.data : [],
-      meta: list?.meta ?? { limit: query.limit ?? 0 },
+      data: listData(list, 'GET /gateway/messages'),
+      meta: list.meta ?? { limit: query.limit ?? 0 },
     }
   }
 
@@ -186,24 +199,32 @@ export class TextbeeApi {
 
   async listWebhooks(signal?: AbortSignal): Promise<Webhook[]> {
     const payload = await this.request<{ data: Webhook[] }>('GET', '/webhooks', { signal })
-    return Array.isArray(payload?.data) ? payload.data : []
+    return listData<Webhook>(payload, 'GET /webhooks')
   }
 
   async createWebhook(
     body: WebhookChanges & { deliveryUrl: string; events: string[]; signingSecret: string },
     signal?: AbortSignal,
-  ): Promise<Webhook> {
-    const payload = await this.request<{ data: Webhook }>('POST', '/webhooks', { body, signal })
-    return payload.data
+  ): Promise<Webhook | undefined> {
+    // A 2xx is a success even without a body (204, or an empty 201).
+    const payload = await this.request<{ data?: Webhook } | undefined>('POST', '/webhooks', {
+      body,
+      signal,
+    })
+    return payload?.data
   }
 
-  async updateWebhook(id: string, body: WebhookChanges, signal?: AbortSignal): Promise<Webhook> {
-    const payload = await this.request<{ data: Webhook }>(
+  async updateWebhook(
+    id: string,
+    body: WebhookChanges,
+    signal?: AbortSignal,
+  ): Promise<Webhook | undefined> {
+    const payload = await this.request<{ data?: Webhook } | undefined>(
       'PATCH',
       `/webhooks/${encodeURIComponent(id)}`,
       { body, signal },
     )
-    return payload.data
+    return payload?.data
   }
 
   async request<T>(method: string, path: string, init: ApiRequestInit = {}): Promise<T> {

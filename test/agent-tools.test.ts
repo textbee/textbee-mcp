@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { buildToolDefinitions } from '../src/tools.js'
 import { staticCredentials } from '../src/credentials.js'
+import { createMemorySendDedupe } from '../src/dedupe.js'
 import { formatDuration } from '../src/wait.js'
 import { VERSION } from '../src/config.js'
 import { readFileSync } from 'node:fs'
@@ -435,6 +436,20 @@ describe('send_sms sent_at', () => {
     expect(out).toContain('sent_at: 2026-12-07T10:13:58Z')
   })
 
+  it('does not report a send when textbee returns no send result', async () => {
+    fetchMock.mockImplementation(async () => new Response('', { status: 200 }))
+    const dedupe = createMemorySendDedupe({ windowMs: 60_000 })
+    const def = tool('send_sms', { sendDedupe: dedupe })
+    const input = { message: 'hi', recipients: ['+15550100123'] }
+    const first = await def.handler(input, {})
+    expect(first.isError).toBe(true)
+    expect(text(first)).toContain('could not be confirmed')
+    expect(text(first)).not.toContain('Dispatched')
+    await def.handler(input, {})
+    // Not recorded as a send, so the second call reaches the API too.
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
   it('prints sent_at on the immediate branch too', async () => {
     fetchMock.mockImplementation(async () => jsonResponse(200, { data: { successCount: 1, failureCount: 0 } }))
     const result = await tool('send_sms').handler(
@@ -513,6 +528,16 @@ describe('get_message_status', () => {
     fetchMock.mockImplementation(async () => page(batch, { total: 3 }))
     await tool('get_message_status').handler({ sms_batch_id: 'b123', recipient: '+251912345678' }, {})
     expect(call(0).url.searchParams.get('search')).toBe('2345678')
+  })
+
+  it('reports a 200 answer that is not a message list instead of an empty batch', async () => {
+    fetchMock.mockImplementation(async () =>
+      new Response('<html>proxy</html>', { status: 200, headers: { 'content-type': 'text/html' } }),
+    )
+    const result = await tool('get_message_status').handler({ sms_batch_id: 'b1' }, {})
+    expect(result.isError).toBe(true)
+    expect(text(result)).toContain('GET /gateway/messages did not return a list.')
+    expect(text(result)).not.toContain('No sent messages')
   })
 
   it('explains an empty batch', async () => {
@@ -733,6 +758,67 @@ describe('webhook tools', () => {
     )
     expect(result.isError).toBe(true)
     expect(text(result)).not.toContain('signing_secret')
+  })
+
+  it('treats a 2xx without a body as a created webhook', async () => {
+    fetchMock.mockImplementation(async () => new Response(null, { status: 204 }))
+    const result = await tool('create_webhook').handler(
+      { delivery_url: 'https://example.com/hook', events: ['MESSAGE_RECEIVED'] },
+      {},
+    )
+    const secret = JSON.parse(call(0).init.body as string).signingSecret as string
+    expect(result.isError).toBeUndefined()
+    expect(text(result)).toContain('Webhook created.')
+    expect(text(result)).toContain(`signing_secret: ${secret}`)
+    expect(text(result)).not.toContain('may have been')
+  })
+
+  it('reports a list answer that is not a list instead of no webhooks', async () => {
+    fetchMock.mockImplementation(async () => jsonResponse(200, { ok: true }))
+    const result = await tool('list_webhooks').handler(undefined, {})
+    expect(result.isError).toBe(true)
+    expect(text(result)).toContain('GET /webhooks did not return a list.')
+  })
+
+  it('shows on or off only when textbee returns the state', async () => {
+    fetchMock.mockImplementation(async () => jsonResponse(200, { data: { _id: 'w1' } }))
+    const out = text(await tool('update_webhook').handler({ webhook_id: 'w1', enabled: false }, {}))
+    expect(out).toContain('Webhook updated.')
+    expect(out).not.toMatch(/^ {2}(on|off)$/m)
+  })
+
+  it('warns that an update without a new secret may have been saved after a lost answer', async () => {
+    fetchMock.mockImplementation(async () => Promise.reject(new TypeError('fetch failed')))
+    const result = await tool('update_webhook').handler({ webhook_id: 'w1', enabled: false }, {})
+    const out = text(result)
+    expect(result.isError).toBe(true)
+    expect(out).toContain('The connection to textbee ended before it confirmed the change.')
+    expect(out).toContain('may have been updated anyway')
+    expect(out).not.toContain('signing_secret')
+  })
+
+  it('gives only the check-first instruction after a 503 on create', async () => {
+    fetchMock.mockImplementation(async () => jsonResponse(503, { message: 'unavailable' }))
+    const out = text(
+      await tool('create_webhook').handler(
+        { delivery_url: 'https://example.com/hook', events: ['MESSAGE_RECEIVED'] },
+        {},
+      ),
+    )
+    expect(out.split('\n')[0]).toBe('textbee answered 503 before it confirmed the change.')
+    expect(out).not.toMatch(/wait a moment and retry/i)
+  })
+
+  it('does not pass the cancel signal to webhook writes', async () => {
+    fetchMock.mockImplementation(async () => jsonResponse(200, { data: webhook }))
+    const signal = new AbortController().signal
+    await tool('create_webhook').handler(
+      { delivery_url: 'https://example.com/hook', events: ['MESSAGE_RECEIVED'] },
+      { signal },
+    )
+    await tool('update_webhook').handler({ webhook_id: 'w1', new_signing_secret: true }, { signal })
+    expect(call(0).init.signal).toBeUndefined()
+    expect(call(1).init.signal).toBeUndefined()
   })
 
   it('explains the local address error', async () => {
@@ -1030,22 +1116,29 @@ describe('requestHeaders', () => {
     const run = (name: string, input: unknown) =>
       defs.find((t) => t.name === name)!.handler(input, {})
 
-    await run('send_sms', { message: 'hi', recipients: ['+15550100123'] })
-    await run('get_messages', {})
-    await run('list_devices', undefined)
-    await run('wait_for_incoming_sms', { from: ['+15550100123'] })
-    await run('get_message_status', { sms_batch_id: 'b1' })
-    await run('get_plan_and_usage', undefined)
-    await run('list_webhooks', undefined)
-    await run('create_webhook', { delivery_url: 'https://example.com/h', events: ['MESSAGE_RECEIVED'] })
-    await run('update_webhook', { webhook_id: 'w1', enabled: true })
-    await run('get_conversation', { number: '+15550100123' })
-
-    expect(fetchMock.mock.calls.length).toBeGreaterThanOrEqual(10)
-    fetchMock.mock.calls.forEach((_, i) => {
-      expect(sentHeaders(i)['x-textbee-service-secret']).toBe('service-secret-value')
-      expect(sentHeaders(i)['x-api-key']).toBe(KEY)
-    })
+    const calls: Array<[string, unknown]> = [
+      ['send_sms', { message: 'hi', recipients: ['+15550100123'] }],
+      ['get_messages', {}],
+      ['list_devices', undefined],
+      ['wait_for_incoming_sms', { from: ['+15550100123'] }],
+      ['get_message_status', { sms_batch_id: 'b1' }],
+      ['get_plan_and_usage', undefined],
+      ['list_webhooks', undefined],
+      ['create_webhook', { delivery_url: 'https://example.com/h', events: ['MESSAGE_RECEIVED'] }],
+      ['update_webhook', { webhook_id: 'w1', enabled: true }],
+      ['get_conversation', { number: '+15550100123' }],
+    ]
+    expect(calls.map(([name]) => name).sort()).toEqual(defs.map((d) => d.name).sort())
+    for (const [name, input] of calls) {
+      const before = fetchMock.mock.calls.length
+      await run(name, input)
+      const after = fetchMock.mock.calls.length
+      expect(after, name).toBeGreaterThan(before)
+      for (let i = before; i < after; i++) {
+        expect(sentHeaders(i)['x-textbee-service-secret'], name).toBe('service-secret-value')
+        expect(sentHeaders(i)['x-api-key'], name).toBe(KEY)
+      }
+    }
   })
 
   it('does not follow redirects when host headers are set', async () => {
