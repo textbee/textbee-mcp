@@ -124,6 +124,32 @@ export class UnexpectedResponseError extends Error {
   override name = 'UnexpectedResponseError'
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+/**
+ * A 2xx without a body is a success (204, or an empty 201). Any other body
+ * must hold the webhook, so a proxy's sign-in page never confirms a write.
+ */
+function webhookData(payload: unknown, route: string): Webhook | undefined {
+  if (payload === undefined) return undefined
+  const data = isPlainObject(payload) ? payload.data : undefined
+  if (!isPlainObject(data)) {
+    throw new UnexpectedResponseError(`${route} did not return the webhook.`)
+  }
+  return data as unknown as Webhook
+}
+
+function redirectTarget(location: string | null, current: URL): URL | undefined {
+  if (!location) return undefined
+  try {
+    return new URL(location, current)
+  } catch {
+    return undefined
+  }
+}
+
 function listData<T>(payload: unknown, route: string): T[] {
   const data = (payload as { data?: unknown } | undefined)?.data
   if (!Array.isArray(data)) {
@@ -192,7 +218,11 @@ export class TextbeeApi {
 
   async getUsage(signal?: AbortSignal): Promise<Usage> {
     const payload = await this.request<Usage | { data: Usage }>('GET', '/billing/usage', { signal })
-    return unwrapData(payload)
+    const usage: unknown = unwrapData(payload)
+    if (!isPlainObject(usage)) {
+      throw new UnexpectedResponseError('GET /billing/usage did not return plan and usage.')
+    }
+    return usage as Usage
   }
 
   async listWebhooks(signal?: AbortSignal): Promise<Webhook[]> {
@@ -204,12 +234,8 @@ export class TextbeeApi {
     body: WebhookChanges & { deliveryUrl: string; events: string[]; signingSecret: string },
     signal?: AbortSignal,
   ): Promise<Webhook | undefined> {
-    // A 2xx is a success even without a body (204, or an empty 201).
-    const payload = await this.request<{ data?: Webhook } | undefined>('POST', '/webhooks', {
-      body,
-      signal,
-    })
-    return payload?.data
+    const payload = await this.request<unknown>('POST', '/webhooks', { body, signal })
+    return webhookData(payload, 'POST /webhooks')
   }
 
   async updateWebhook(
@@ -217,12 +243,11 @@ export class TextbeeApi {
     body: WebhookChanges,
     signal?: AbortSignal,
   ): Promise<Webhook | undefined> {
-    const payload = await this.request<{ data?: Webhook } | undefined>(
-      'PATCH',
-      `/webhooks/${encodeURIComponent(id)}`,
-      { body, signal },
-    )
-    return payload?.data
+    const payload = await this.request<unknown>('PATCH', `/webhooks/${encodeURIComponent(id)}`, {
+      body,
+      signal,
+    })
+    return webhookData(payload, 'PATCH /webhooks/:id')
   }
 
   async request<T>(method: string, path: string, init: ApiRequestInit = {}): Promise<T> {
@@ -232,8 +257,8 @@ export class TextbeeApi {
   /**
    * fetch keeps custom headers on a redirect, so the API key and host headers
    * would reach any origin a server redirects to. Redirects are followed here
-   * only to the configured host (http to https allowed), and only when the
-   * method and body stay valid. Any other redirect is an error.
+   * only to the configured host, and only when the method and body stay
+   * valid. http may move to https, never back. Any other redirect is an error.
    */
   async #fetchSameHost(url: URL, init: RequestInit): Promise<Response> {
     const base = new URL(this.#baseUrl)
@@ -242,13 +267,13 @@ export class TextbeeApi {
       const response = await fetch(current, { ...init, redirect: 'manual' })
       if (!REDIRECT_STATUSES.has(response.status)) return response
 
-      const location = response.headers.get('location')
-      const next = location ? new URL(location, current) : undefined
+      const next = redirectTarget(response.headers.get('location'), current)
+      // Compared with the current hop, so https never drops back to http.
       const sameHost =
         next !== undefined &&
         next.host === base.host &&
-        (next.protocol === base.protocol ||
-          (base.protocol === 'http:' && next.protocol === 'https:'))
+        (next.protocol === current.protocol ||
+          (current.protocol === 'http:' && next.protocol === 'https:'))
       // 301, 302 and 303 turn other methods into GET without a body.
       const keepsMethod = response.status === 307 || response.status === 308 || init.method === 'GET'
       if (!next || !sameHost || !keepsMethod || hop >= MAX_REDIRECTS) {

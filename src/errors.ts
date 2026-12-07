@@ -31,7 +31,22 @@ export function errorResult(err: unknown, ctx: ErrorContext): ToolResult {
   }
 }
 
-function describeError(err: unknown, ctx: ErrorContext): string {
+/**
+ * The base URL as shown in an error: scheme, host and path only. A host's
+ * credential resolver may put a token in the user name or query string.
+ */
+export function displayBaseUrl(raw: string): string {
+  const value = raw.trim()
+  try {
+    const url = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(value) ? value : `https://${value}`)
+    return `${url.protocol}//${url.host}${url.pathname.replace(/\/+$/, '')}`
+  } catch {
+    return '(not a valid URL)'
+  }
+}
+
+function describeError(err: unknown, rawCtx: ErrorContext): string {
+  const ctx = { ...rawCtx, baseUrl: displayBaseUrl(rawCtx.baseUrl) }
   if (err instanceof TextbeeConfigError) {
     return err.message
   }

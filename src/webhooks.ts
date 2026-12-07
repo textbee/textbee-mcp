@@ -147,12 +147,16 @@ function secretLines(secret: string): string[] {
 }
 
 /**
- * A timeout, a dropped connection or a server error can come after textbee
- * saved the change. A 4xx means it did not.
+ * A timeout, a dropped connection, a server error or a 2xx that is not the
+ * webhook (a proxy's page) can come after textbee saved the change. A 4xx
+ * means it did not.
  */
 function mayHaveApplied(err: unknown): boolean {
   if (isTextbeeError(err)) return err.status >= 500
-  return err instanceof Error && ['TimeoutError', 'AbortError', 'TypeError'].includes(err.name)
+  return (
+    err instanceof Error &&
+    ['TimeoutError', 'AbortError', 'TypeError', 'UnexpectedResponseError'].includes(err.name)
+  )
 }
 
 // The change was sent but the answer was lost, so it may have been saved. A
@@ -164,7 +168,9 @@ function unknownOutcome(
 ): ToolResult {
   const cause = isTextbeeError(err)
     ? `textbee answered ${err.status} before it confirmed the change.`
-    : 'The connection to textbee ended before it confirmed the change.'
+    : err instanceof Error && err.name === 'UnexpectedResponseError'
+      ? 'textbee answered with something other than the webhook, so the change is not confirmed.'
+      : 'The connection to textbee ended before it confirmed the change.'
   const lines = [
     cause,
     `The webhook may have been ${action} anyway. Call list_webhooks to check whether the ` +

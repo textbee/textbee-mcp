@@ -3,6 +3,8 @@ import { buildToolDefinitions } from '../src/tools.js'
 import { staticCredentials } from '../src/credentials.js'
 import { createMemorySendDedupe } from '../src/dedupe.js'
 import { formatDuration } from '../src/wait.js'
+import { displayBaseUrl } from '../src/errors.js'
+import { parseIsoTime } from '../src/call-env.js'
 import { VERSION } from '../src/config.js'
 import { readFileSync } from 'node:fs'
 
@@ -715,8 +717,8 @@ describe('webhook tools', () => {
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
-  it('prints the secret when the API answers without the webhook', async () => {
-    fetchMock.mockImplementation(async () => jsonResponse(201, {}))
+  it('prints the secret when the API answers without a body', async () => {
+    fetchMock.mockImplementation(async () => new Response(null, { status: 201 }))
     const out = text(
       await tool('create_webhook').handler(
         { delivery_url: 'https://example.com/hook', events: ['MESSAGE_RECEIVED'] },
@@ -727,6 +729,18 @@ describe('webhook tools', () => {
     expect(out).toContain('Webhook created.')
     expect(out).toContain('did not return the webhook details')
     expect(out).toContain(`signing_secret: ${secret}`)
+  })
+
+  it('does not confirm a create from JSON without the webhook', async () => {
+    fetchMock.mockImplementation(async () => jsonResponse(201, {}))
+    const result = await tool('create_webhook').handler(
+      { delivery_url: 'https://example.com/hook', events: ['MESSAGE_RECEIVED'] },
+      {},
+    )
+    const secret = JSON.parse(call(0).init.body as string).signingSecret as string
+    expect(result.isError).toBe(true)
+    expect(text(result)).toContain('Call list_webhooks')
+    expect(text(result)).toContain(`signing_secret: ${secret}`)
   })
 
   it.each([
@@ -1292,5 +1306,161 @@ describe('requestHeaders', () => {
     fetchMock.mock.calls.forEach((_, i) => {
       expect(sentHeaders(i)).not.toHaveProperty('x-textbee-service-secret')
     })
+  })
+})
+
+describe('unconfirmed answers', () => {
+  const html = () =>
+    new Response('<html>Sign in</html>', { status: 200, headers: { 'content-type': 'text/html' } })
+
+  it('does not confirm a create from an HTML page, and still prints the secret', async () => {
+    fetchMock.mockImplementation(async () => html())
+    const result = await tool('create_webhook').handler(
+      { delivery_url: 'https://example.com/hook', events: ['MESSAGE_RECEIVED'] },
+      {},
+    )
+    const secret = JSON.parse(call(0).init.body as string).signingSecret as string
+    const out = text(result)
+    expect(result.isError).toBe(true)
+    expect(out).not.toContain('Webhook created.')
+    expect(out).toContain('something other than the webhook')
+    expect(out).toContain('Call list_webhooks')
+    expect(out).toContain(`signing_secret: ${secret}`)
+  })
+
+  it('does not confirm an update from an HTML page', async () => {
+    fetchMock.mockImplementation(async () => html())
+    const result = await tool('update_webhook').handler({ webhook_id: 'w1', enabled: false }, {})
+    expect(result.isError).toBe(true)
+    expect(text(result)).not.toContain('Webhook updated.')
+    expect(text(result)).toContain('Call list_webhooks')
+  })
+
+  it('still confirms a write answered without a body', async () => {
+    fetchMock.mockImplementation(async () => new Response(null, { status: 204 }))
+    const result = await tool('update_webhook').handler({ webhook_id: 'w1', enabled: false }, {})
+    expect(result.isError).toBeUndefined()
+    expect(text(result)).toContain('Webhook updated.')
+  })
+
+  it('reports an HTML page from the usage route instead of an unknown plan', async () => {
+    fetchMock.mockImplementation(async () => html())
+    const result = await tool('get_plan_and_usage').handler(undefined, {})
+    expect(result.isError).toBe(true)
+    expect(text(result)).toContain('did not return plan and usage')
+  })
+})
+
+describe('redirect protocol', () => {
+  const httpBase = (): Partial<BuildOptions> => ({
+    credentials: () => ({ apiKey: KEY, baseUrl: 'http://sms.example.com' }),
+  })
+
+  it('follows http to https on the same host', async () => {
+    fetchMock
+      .mockImplementationOnce(async () =>
+        new Response(null, {
+          status: 301,
+          headers: { location: 'https://sms.example.com/api/v1/gateway/devices' },
+        }),
+      )
+      .mockImplementationOnce(async () => jsonResponse(200, { data: [] }))
+    const result = await tool('list_devices', httpBase()).handler(undefined, {})
+    expect(result.isError).toBeUndefined()
+    expect(call(1).url.protocol).toBe('https:')
+  })
+
+  it('never goes back from https to http', async () => {
+    fetchMock
+      .mockImplementationOnce(async () =>
+        new Response(null, {
+          status: 301,
+          headers: { location: 'https://sms.example.com/api/v1/gateway/devices' },
+        }),
+      )
+      .mockImplementationOnce(async () =>
+        new Response(null, {
+          status: 301,
+          headers: { location: 'http://sms.example.com/api/v1/gateway/devices' },
+        }),
+      )
+    const result = await tool('list_devices', httpBase()).handler(undefined, {})
+    expect(result.isError).toBe(true)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(text(result)).toContain('redirected the request to http://sms.example.com')
+  })
+
+  it('reports an invalid Location as a redirect, not a network error', async () => {
+    fetchMock.mockImplementation(async () =>
+      new Response(null, { status: 302, headers: { location: 'http://[bad' } }),
+    )
+    const result = await tool('list_devices').handler(undefined, {})
+    expect(result.isError).toBe(true)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(text(result)).toContain('redirected the request, so it was not sent on')
+  })
+})
+
+describe('base URL in errors', () => {
+  it('drops a token in the query string', async () => {
+    fetchMock.mockImplementation(async () => jsonResponse(200, {}))
+    const result = await tool('list_webhooks', {
+      credentials: () => ({ apiKey: KEY, baseUrl: 'https://sms.example.com/api/v1?token=tok-sentinel' }),
+    }).handler(undefined, {})
+    expect(result.isError).toBe(true)
+    expect(text(result)).toContain('Base URL in use: https://sms.example.com/api/v1.')
+    expect(text(result)).not.toContain('tok-sentinel')
+  })
+
+  it.each([
+    ['https://user:pw-sentinel@sms.example.com/api/v1/?t=x#f', 'https://sms.example.com/api/v1'],
+    ['sms.example.com', 'https://sms.example.com'],
+    ['http://[bad', '(not a valid URL)'],
+  ])('shows %s as %s', (raw, shown) => {
+    expect(displayBaseUrl(raw)).toBe(shown)
+  })
+})
+
+describe('fixed header checks', () => {
+  it('refuses Expect, which fetch rejects', () => {
+    expect(() =>
+      buildToolDefinitions(buildOptions({ requestHeaders: { Expect: '100-continue' } })),
+    ).toThrow(/cannot set the expect header/)
+  })
+
+  it('sends a header named __proto__', async () => {
+    fetchMock.mockImplementation(async () => jsonResponse(200, { data: [] }))
+    const requestHeaders = JSON.parse('{"__proto__": "kept"}') as Record<string, string>
+    await tool('list_devices', { requestHeaders }).handler(undefined, {})
+    const sent = call(0).init.headers as Record<string, string>
+    expect(Object.getOwnPropertyDescriptor(sent, '__proto__')?.value).toBe('kept')
+  })
+})
+
+describe('scheduled send reply hint', () => {
+  it('points the reply wait at the scheduled time', async () => {
+    fetchMock.mockImplementation(async () =>
+      jsonResponse(200, { data: { smsBatchId: 'b1', recipientCount: 1 } }),
+    )
+    const out = text(
+      await tool('send_sms').handler(
+        { message: 'hi', recipients: ['+15550100123'], scheduled_at: '2026-12-09T09:00:00Z' },
+        {},
+      ),
+    )
+    expect(out).toContain('sent_at: ')
+    expect(out).toContain(
+      'call wait_for_incoming_sms after the scheduled time, with from=[the recipient] and ' +
+        'since=2026-12-09T09:00:00Z.',
+    )
+  })
+})
+
+describe('parseIsoTime years 0 to 99', () => {
+  it('keeps a leap day in year 0 and still rejects 2026-02-29', () => {
+    const leap = parseIsoTime('0000-02-29T00:00:00Z')
+    expect(leap).toBeDefined()
+    expect(new Date(leap!).toISOString()).toBe('0000-02-29T00:00:00.000Z')
+    expect(parseIsoTime('2026-02-29T00:00:00Z')).toBeUndefined()
   })
 })

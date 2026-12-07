@@ -12,13 +12,17 @@ export function isSenderName(value: string): boolean {
   return LETTER.test(value)
 }
 
+// "+44 (0)20 7946 0018": the bracketed national trunk zero is not dialled in
+// international format.
+export const OPTIONAL_TRUNK_ZERO = /^(\+\d{1,3})\s*\(0\)/
+
 /**
- * Digits only, leading zeros removed. Known limit: a trunk prefix other than
+ * Digits only, leading zeros removed, as send_sms sends it. Known limit: a trunk prefix other than
  * 0 stays, so "89123456789" (Russia's 8) does not match "+79123456789". That
  * is a missed match, never a wrong one; the API's contactNumber covers it.
  */
 export function numberDigits(value: string): string {
-  return value.replace(/\D/g, '').replace(/^0+/, '')
+  return value.trim().replace(OPTIONAL_TRUNK_ZERO, '$1').replace(/\D/g, '').replace(/^0+/, '')
 }
 
 /** A from item is usable when it has letters or at least one digit that is not a zero. */

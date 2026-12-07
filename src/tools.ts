@@ -11,6 +11,7 @@ import {
   getConversationShape,
 } from './conversation.js'
 import { sendDedupeKey } from './dedupe.js'
+import { OPTIONAL_TRUNK_ZERO } from './number-match.js'
 import { errorResult } from './errors.js'
 import { formatDevices, formatMessages } from './format.js'
 import {
@@ -44,9 +45,6 @@ import type {
 // Formatting people type inside a number. Phones ignore it, so it is removed.
 // Line breaks are kept so two numbers on two lines fail instead of joining.
 const RECIPIENT_FORMATTING = /[ \t\u00a0.\-()]/g
-// "+44 (0)20 7946 0018": the bracketed national trunk zero is not dialled in
-// international format.
-const OPTIONAL_TRUNK_ZERO = /^(\+\d{1,3})\s*\(0\)/
 // International numbers, local numbers and short codes. 15 is the E.164 maximum.
 const RECIPIENT_PATTERN = /^\+?\d{3,15}$/
 
@@ -239,6 +237,8 @@ export function clientOptions(apiKey: string, baseUrl: string, hostClientName?: 
 const HOP_BY_HOP_HEADERS = new Set([
   'connection',
   'content-length',
+  // fetch refuses it on every request.
+  'expect',
   'host',
   'keep-alive',
   'te',
@@ -248,7 +248,8 @@ const HOP_BY_HOP_HEADERS = new Set([
 ])
 
 function checkRequestHeaders(headers: Record<string, string> | undefined): Record<string, string> {
-  const out: Record<string, string> = {}
+  // No prototype, so a "__proto__" header is stored as a header.
+  const out: Record<string, string> = Object.create(null)
   for (const [rawName, value] of Object.entries(headers ?? {})) {
     const name = rawName.toLowerCase()
     if (HOP_BY_HOP_HEADERS.has(name) || name.startsWith('proxy-')) {
@@ -409,7 +410,10 @@ export function buildToolDefinitions(opts: BuildOptions): TextbeeToolDefinition[
     }
     lines.push(`sent_at: ${sentAt}`)
     lines.push(
-      'To wait for a reply, call wait_for_incoming_sms with from=[the recipient] and since=sent_at.',
+      input.scheduled_at
+        ? 'To wait for a reply, call wait_for_incoming_sms after the scheduled time, with ' +
+            `from=[the recipient] and since=${input.scheduled_at}.`
+        : 'To wait for a reply, call wait_for_incoming_sms with from=[the recipient] and since=sent_at.',
     )
 
     const text = lines.join('\n')

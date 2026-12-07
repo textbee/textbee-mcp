@@ -84,3 +84,10 @@ describe('input helpers', () => {
     expect('1234567').toContain(searchDigits('+15551234567'))
   })
 })
+
+describe('optional trunk zero', () => {
+  it('matches "+44 (0)20" written as send_sms sends it', () => {
+    expect(numberDigits('+44 (0)20 7946 0018')).toBe('442079460018')
+    expect(numberMatches('+44 (0)20 7946 0018', '+442079460018')).toBe(true)
+  })
+})
