@@ -31,7 +31,9 @@ export const CREATE_WEBHOOK_DESCRIPTION =
 
 export const UPDATE_WEBHOOK_DESCRIPTION =
   'Change a webhook: URL, events, name, devices, on or off, or a new signing secret (shown ' +
-  'once). Ids come from list_webhooks. enabled false stops deliveries. ' +
+  'once). Ids come from list_webhooks. enabled false stops deliveries. When textbee is ' +
+  'connected as an app, it can change the signing secret or turn on only webhooks this app ' +
+  'added. ' +
   WEBHOOK_RULE
 
 const deliveryUrlField = z
@@ -119,7 +121,11 @@ export function formatWebhook(w: Webhook | undefined): string {
   const label = w.name?.trim() || 'unnamed'
   const lines = [`- ${w._id}  ${label}`]
   if (w.createdBy?.name) lines.push(`  added by ${w.createdBy.name}`)
-  lines.push(`  url: ${w.deliveryUrl ?? 'unknown'}`)
+  lines.push(
+    w.deliveryUrlHidden === true
+      ? `  url: ${w.deliveryUrl ?? 'unknown'} (full address hidden: added outside this app)`
+      : `  url: ${w.deliveryUrl ?? 'unknown'}`,
+  )
   lines.push(`  events: ${w.events?.length ? w.events.join(', ') : 'none'}`)
   lines.push(`  devices: ${w.deviceIds?.length ? w.deviceIds.join(', ') : 'all'}`)
   lines.push(`  ${w.isActive === false ? 'off' : 'on'}`)
@@ -250,6 +256,14 @@ export async function updateWebhook(env: CallEnv, rawInput: unknown): Promise<To
     webhook = await env.api.updateWebhook(webhookId, changes, env.signal)
   } catch (err) {
     if (isLocalAddressError(err)) return inputError(LOCAL_ADDRESS_TEXT)
+    // A connected app may not change the secret of, or turn on, a webhook it
+    // did not add. The API's text says which; nothing was changed.
+    if (isTextbeeError(err) && err.status === 403) {
+      return inputError(
+        `textbee refused the change (403): ${err.message} Nothing was changed. ` +
+          'The user can make this change under Webhooks in the textbee dashboard.',
+      )
+    }
     if (signingSecret && mayHaveApplied(err)) {
       return unknownOutcome(env, err, 'updated', signingSecret)
     }

@@ -102,6 +102,8 @@ export interface Webhook {
   events?: string[]
   deviceIds?: string[]
   deliveryUrl?: string
+  /** Set for a connected app on webhooks it did not add: deliveryUrl is the origin only. */
+  deliveryUrlHidden?: boolean
   signingSecret?: string
   successfulDeliveryCount?: number
   deliveryFailureCount?: number

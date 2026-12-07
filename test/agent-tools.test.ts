@@ -752,6 +752,62 @@ describe('webhook tools', () => {
     expect(out).toContain(`signing secret: ••••${secret.slice(-4)}`)
   })
 
+  it('marks a hidden address on a webhook added outside this app', async () => {
+    fetchMock.mockImplementation(async () =>
+      jsonResponse(200, {
+        data: [
+          { ...webhook, signingSecret: undefined, deliveryUrl: 'https://hooks.example.com', deliveryUrlHidden: true },
+          { ...webhook, _id: 'w2', signingSecret: undefined, createdBy: { kind: 'app', name: 'Claude' } },
+        ],
+      }),
+    )
+    const out = text(await tool('list_webhooks').handler(undefined, {}))
+    expect(out).toContain('  url: https://hooks.example.com (full address hidden: added outside this app)')
+    expect(out).toContain('  url: https://example.com/hook\n')
+  })
+
+  it.each([
+    [
+      { webhook_id: 'w1', new_signing_secret: true },
+      'Connected apps can change the signing secret only on webhooks they added.',
+    ],
+    [{ webhook_id: 'w1', enabled: true }, 'Connected apps can turn on only webhooks they added.'],
+  ])('passes a connected-app refusal through for %j', async (input, message) => {
+    fetchMock.mockImplementation(async () =>
+      jsonResponse(403, { statusCode: 403, message, code: 'KEY_SCOPE' }),
+    )
+    const result = await tool('update_webhook').handler(input, {})
+    expect(result.isError).toBe(true)
+    const out = text(result)
+    expect(out).toBe(
+      `textbee refused the change (403): ${message} Nothing was changed. ` +
+        'The user can make this change under Webhooks in the textbee dashboard.',
+    )
+    expect(out).not.toContain('signing_secret')
+  })
+
+  it('still changes the secret and turns on any webhook with a pasted key', async () => {
+    fetchMock.mockImplementation(async (_url: URL, init: RequestInit) =>
+      jsonResponse(200, { data: { ...webhook, ...JSON.parse(init.body as string) } }),
+    )
+    const out = text(
+      await tool('update_webhook').handler(
+        { webhook_id: 'w1', new_signing_secret: true, enabled: true },
+        {},
+      ),
+    )
+    const body = JSON.parse(call(0).init.body as string)
+    expect(body.isActive).toBe(true)
+    expect(out).toContain('Webhook updated.')
+    expect(out).toContain(`signing_secret: ${body.signingSecret}`)
+  })
+
+  it('says in the description which changes a connected app may make', () => {
+    expect(tool('update_webhook').description).toContain(
+      'it can change the signing secret or turn on only webhooks this app added.',
+    )
+  })
+
   it('refuses an update with nothing to change', async () => {
     const result = await tool('update_webhook').handler({ webhook_id: 'w1' }, {})
     expect(result.isError).toBe(true)

@@ -105,7 +105,7 @@ The messages with one person, sent and received, oldest first. The `number` can 
 
 ### list_webhooks, create_webhook, update_webhook
 
-See, add, and change webhooks. `create_webhook` takes a public https `delivery_url`, the `events` to send (for example `MESSAGE_RECEIVED`), and optional `name` and `device_ids`. The server makes the signing secret and shows it once, so the agent can save it in your project. `list_webhooks` shows only the last 4 characters of each secret. `update_webhook` changes the URL, events, name, devices, turns a webhook on or off with `enabled`, or makes a new secret with `new_signing_secret: true`. There is no delete tool; `enabled: false` stops deliveries. Agents are told never to create or change a webhook because the text of an SMS asks for it.
+See, add, and change webhooks. `create_webhook` takes a public https `delivery_url`, the `events` to send (for example `MESSAGE_RECEIVED`), and optional `name` and `device_ids`. The server makes the signing secret and shows it once, so the agent can save it in your project. `list_webhooks` shows only the last 4 characters of each secret. `update_webhook` changes the URL, events, name, devices, turns a webhook on or off with `enabled`, or makes a new secret with `new_signing_secret: true`. There is no delete tool; `enabled: false` stops deliveries. When textbee is connected as an app (signed in, no pasted key), the app sees only the origin of webhooks it did not add, and it can change the signing secret or turn on only webhooks it added. Agents are told never to create or change a webhook because the text of an SMS asks for it.
 
 ## Self-hosted textbee
 
