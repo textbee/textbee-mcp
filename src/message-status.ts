@@ -78,10 +78,18 @@ export async function getMessageStatus(env: CallEnv, rawInput: unknown): Promise
   const summary = ordered.map((s) => `${counts.get(s)} ${s}`).join(', ')
 
   const total = recipient ? rows.length : (list.meta.total ?? rows.length)
-  const lines = [`${total} recipient${total === 1 ? '' : 's'}: ${summary}.`]
-  if (!recipient && total > rows.length) {
+  const totalUnknown = !recipient && list.meta.total === undefined && list.meta.hasMore === true
+  const lines = [
+    totalUnknown
+      ? `${rows.length} recipients shown: ${summary}.`
+      : `${total} recipient${total === 1 ? '' : 's'}: ${summary}.`,
+  ]
+  const more = !recipient && (total > rows.length || list.meta.hasMore === true)
+  if (more) {
+    const shown =
+      total > rows.length ? `Showing ${rows.length} of ${total}.` : `Showing the first ${rows.length}.`
     lines.push(
-      `Showing ${rows.length} of ${total}. For the rest, call get_message_status with recipient, ` +
+      `${shown} For the rest, call get_message_status with recipient, ` +
         `or get_messages with sms_batch_id="${batchId}" and follow its next_cursor.`,
     )
   }

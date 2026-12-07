@@ -148,7 +148,7 @@ const server = createTextbeeMcpServer({
 
 Credentials are resolved per tool call, so a multi-tenant host can inject a different key per request. See `credentialsFromAuthInfoExtra`.
 
-A host can add fixed headers to every request to the textbee API with `requestHeaders`. They are never taken from tool input, and they go to whatever base URL the credentials resolve to, so pin the base URL when a header carries a secret.
+A host can add fixed headers to every request to the textbee API with `requestHeaders`. They are never taken from tool input, and they go to whatever base URL the credentials resolve to, so pin the base URL when a header carries a secret. Redirects are followed only to the same host, so neither these headers nor the API key reach another origin.
 
 ## License
 

@@ -540,6 +540,13 @@ describe('get_message_status', () => {
     expect(text(result)).not.toContain('No sent messages')
   })
 
+  it('gives continuation guidance when more rows exist but the total is unknown', async () => {
+    fetchMock.mockImplementation(async () => page(batch, { hasMore: true, nextCursor: 'n1' }))
+    const out = text(await tool('get_message_status').handler({ sms_batch_id: 'b123' }, {}))
+    expect(out.split('\n')[0]).toBe('3 recipients shown: 2 delivered, 1 failed.')
+    expect(out).toContain('Showing the first 3. For the rest, call get_message_status with recipient')
+  })
+
   it('explains an empty batch', async () => {
     fetchMock.mockImplementation(async () => page([]))
     const out = text(await tool('get_message_status').handler({ sms_batch_id: 'b404' }, {}))
@@ -1141,24 +1148,49 @@ describe('requestHeaders', () => {
     }
   })
 
-  it('does not follow redirects when host headers are set', async () => {
-    fetchMock.mockImplementation(async () => jsonResponse(200, { data: [] }))
-    await tool('list_devices', { requestHeaders: headers }).handler(undefined, {})
-    expect(call(0).init.redirect).toBe('manual')
-    fetchMock.mockReset()
+  it.each([
+    ['with host headers', { requestHeaders: headers }],
+    ['without host headers', {}],
+  ])('never sends the key or host headers to another origin (%s)', async (_label, opts) => {
     fetchMock.mockImplementation(async () =>
-      new Response(null, { status: 307, headers: { location: 'https://other.example/x' } }),
+      new Response(null, { status: 302, headers: { location: 'https://other.example/x' } }),
     )
-    const result = await tool('list_devices', { requestHeaders: headers }).handler(undefined, {})
+    const result = await tool('list_devices', opts).handler(undefined, {})
+    expect(call(0).init.redirect).toBe('manual')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
     expect(result.isError).toBe(true)
-    expect(text(result)).toContain('307')
+    expect(text(result)).toContain('redirected the request to https://other.example')
+    expect(text(result)).not.toContain(KEY)
+  })
+
+  it('follows a GET redirect on the same host, headers included', async () => {
+    fetchMock
+      .mockImplementationOnce(async () =>
+        new Response(null, { status: 301, headers: { location: '/api/v1/gateway/devices/' } }),
+      )
+      .mockImplementationOnce(async () => jsonResponse(200, { data: [] }))
+    const result = await tool('list_devices', { requestHeaders: headers }).handler(undefined, {})
+    expect(result.isError).toBeUndefined()
+    expect(call(1).url.href).toBe('https://sms.example.com/api/v1/gateway/devices/')
+    expect(sentHeaders(1)['x-textbee-service-secret']).toBe('service-secret-value')
+  })
+
+  it('does not turn a send into a GET on a 302', async () => {
+    fetchMock.mockImplementation(async () =>
+      new Response(null, { status: 302, headers: { location: '/api/v1/gateway/send-sms/' } }),
+    )
+    const result = await tool('send_sms').handler({ message: 'hi', recipients: ['+15550100123'] }, {})
+    expect(result.isError).toBe(true)
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
-  it('keeps the default redirect handling without host headers', async () => {
-    fetchMock.mockImplementation(async () => jsonResponse(200, { data: [] }))
-    await tool('list_devices').handler(undefined, {})
-    expect(call(0).init.redirect).toBeUndefined()
+  it('stops after 3 same-host redirects', async () => {
+    fetchMock.mockImplementation(async () =>
+      new Response(null, { status: 307, headers: { location: '/api/v1/gateway/devices' } }),
+    )
+    const result = await tool('list_devices').handler(undefined, {})
+    expect(result.isError).toBe(true)
+    expect(fetchMock).toHaveBeenCalledTimes(4)
   })
 
   it('refuses a base URL with a user name before it can hide the real host', async () => {

@@ -137,7 +137,6 @@ export class TextbeeApi {
   readonly #baseUrl: string
   readonly #clientName: string
   readonly #headers: Record<string, string>
-  readonly #hasHostHeaders: boolean
 
   constructor(options: ApiClientOptions) {
     if (!options.apiKey) {
@@ -149,7 +148,6 @@ export class TextbeeApi {
     this.#baseUrl = baseUrl
     this.#clientName = [options.clientName, sdkClientIdPart()].filter(Boolean).join(' ')
     this.#headers = { ...(options.headers ?? {}) }
-    this.#hasHostHeaders = Object.keys(this.#headers).length > 0
   }
 
   /** The result plus the server's Date header in ms, when it sent a valid one. */
@@ -231,6 +229,42 @@ export class TextbeeApi {
     return (await this.#send<T>(method, path, init)).payload
   }
 
+  /**
+   * fetch keeps custom headers on a redirect, so the API key and host headers
+   * would reach any origin a server redirects to. Redirects are followed here
+   * only to the configured host (http to https allowed), and only when the
+   * method and body stay valid. Any other redirect is an error.
+   */
+  async #fetchSameHost(url: URL, init: RequestInit): Promise<Response> {
+    const base = new URL(this.#baseUrl)
+    let current = url
+    for (let hop = 0; ; hop++) {
+      const response = await fetch(current, { ...init, redirect: 'manual' })
+      if (!REDIRECT_STATUSES.has(response.status)) return response
+
+      const location = response.headers.get('location')
+      const next = location ? new URL(location, current) : undefined
+      const sameHost =
+        next !== undefined &&
+        next.host === base.host &&
+        (next.protocol === base.protocol ||
+          (base.protocol === 'http:' && next.protocol === 'https:'))
+      // 301, 302 and 303 turn other methods into GET without a body.
+      const keepsMethod = response.status === 307 || response.status === 308 || init.method === 'GET'
+      if (!next || !sameHost || !keepsMethod || hop >= MAX_REDIRECTS) {
+        await response.body?.cancel().catch(() => {})
+        const where = next && !sameHost ? ` to ${next.origin}` : ''
+        throw new TextbeeError(
+          response.status,
+          `textbee redirected the request${where}, so it was not sent on. Set the base URL to the ` +
+            'address the textbee API answers on.',
+        )
+      }
+      await response.body?.cancel().catch(() => {})
+      current = next
+    }
+  }
+
   async #send<T>(
     method: string,
     path: string,
@@ -250,12 +284,9 @@ export class TextbeeApi {
     }
     if (init.body !== undefined) headers['content-type'] = 'application/json'
 
-    const response = await fetch(url, {
+    const response = await this.#fetchSameHost(url, {
       method,
       headers,
-      // A redirect keeps custom headers, so host headers could reach another
-      // origin. With them set, a 3xx is returned as an error instead.
-      ...(this.#hasHostHeaders ? { redirect: 'manual' as const } : {}),
       ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
       ...(init.signal ? { signal: init.signal } : {}),
     })
@@ -267,6 +298,9 @@ export class TextbeeApi {
     return { payload: payload as T, response }
   }
 }
+
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308])
+const MAX_REDIRECTS = 3
 
 function unwrapData<T>(payload: T | { data: T }): T {
   if (payload && typeof payload === 'object' && 'data' in payload) {
