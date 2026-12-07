@@ -12,7 +12,11 @@ export function isSenderName(value: string): boolean {
   return LETTER.test(value)
 }
 
-/** Digits only, leading zeros removed. */
+/**
+ * Digits only, leading zeros removed. Known limit: a trunk prefix other than
+ * 0 stays, so "89123456789" (Russia's 8) does not match "+79123456789". That
+ * is a missed match, never a wrong one; the API's contactNumber covers it.
+ */
 export function numberDigits(value: string): string {
   return value.replace(/\D/g, '').replace(/^0+/, '')
 }
