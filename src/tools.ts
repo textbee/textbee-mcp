@@ -1,13 +1,41 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
-import { Textbee, countSmsSegments } from '@textbee/sdk'
+import { countSmsSegments } from '@textbee/sdk'
 import { z } from 'zod'
+import { TextbeeApi } from './api.js'
+import type { CallEnv } from './call-env.js'
+import { isoSeconds } from './call-env.js'
 import { TEXTBEE_DEFAULT_BASE_URL, VERSION, stderrLogger } from './config.js'
+import {
+  GET_CONVERSATION_DESCRIPTION,
+  getConversation,
+  getConversationShape,
+} from './conversation.js'
 import { sendDedupeKey } from './dedupe.js'
 import { errorResult } from './errors.js'
 import { formatDevices, formatMessages } from './format.js'
+import {
+  GET_MESSAGE_STATUS_DESCRIPTION,
+  getMessageStatus,
+  getMessageStatusShape,
+} from './message-status.js'
+import { GET_PLAN_AND_USAGE_DESCRIPTION, getPlanAndUsage } from './usage.js'
+import {
+  WAIT_FOR_INCOMING_SMS_DESCRIPTION,
+  waitForIncomingSms,
+  waitForIncomingSmsShape,
+} from './wait.js'
+import {
+  CREATE_WEBHOOK_DESCRIPTION,
+  LIST_WEBHOOKS_DESCRIPTION,
+  UPDATE_WEBHOOK_DESCRIPTION,
+  createWebhook,
+  createWebhookShape,
+  listWebhooks,
+  updateWebhook,
+  updateWebhookShape,
+} from './webhooks.js'
 import type {
   BuildOptions,
-  Logger,
   TextbeeToolDefinition,
   ToolCallContext,
   ToolResult,
@@ -48,7 +76,8 @@ const SEND_SMS_DESCRIPTION =
   'from list_devices. Sending costs the user a real message against their textbee plan ' +
   'quota, so do not send speculatively and do not retry a send that may already have gone ' +
   'out. When the account has SMS queueing enabled the result includes an sms_batch_id; ' +
-  'pass it to get_messages as sms_batch_id to check per-recipient delivery status.'
+  'pass it to get_message_status to check per-recipient delivery. The result also has a ' +
+  'sent_at time; pass it as since to wait_for_incoming_sms to wait for a reply.'
 
 const GET_MESSAGES_DESCRIPTION =
   'Read the SMS messages on the user\'s textbee account, covering every device, no device ' +
@@ -192,13 +221,6 @@ const getMessagesShape = {
     .describe('desc (default) for newest first; asc to walk forward in time when polling.'),
 }
 
-interface CallEnv {
-  client: Textbee
-  apiKey: string
-  baseUrl: string
-  logger: Logger
-}
-
 const CLIENT_NAME_PART = /^[A-Za-z0-9._-]{1,64}\/[A-Za-z0-9._+-]{1,32}$/
 
 // A host name the SDK would reject is dropped, so it can never fail a tool call
@@ -212,8 +234,23 @@ export function clientOptions(apiKey: string, baseUrl: string, hostClientName?: 
   return { apiKey, baseUrl, clientName }
 }
 
+// RFC 9110 token characters. A bad name would make every fetch throw.
+const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/
+
+function checkRequestHeaders(headers: Record<string, string> | undefined): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const [name, value] of Object.entries(headers ?? {})) {
+    if (!HEADER_NAME.test(name) || typeof value !== 'string' || /[\r\n\0]/.test(value)) {
+      throw new TypeError(`requestHeaders has an invalid header: ${name}`)
+    }
+    out[name.toLowerCase()] = value
+  }
+  return out
+}
+
 export function buildToolDefinitions(opts: BuildOptions): TextbeeToolDefinition[] {
   const logger = opts.logger ?? stderrLogger
+  const requestHeaders = checkRequestHeaders(opts.requestHeaders)
 
   const withClient = (
     body: (env: CallEnv, input: unknown) => Promise<ToolResult>,
@@ -223,8 +260,12 @@ export function buildToolDefinitions(opts: BuildOptions): TextbeeToolDefinition[
       try {
         const creds = await opts.credentials(ctx)
         baseUrl = creds.baseUrl
-        const client = new Textbee(clientOptions(creds.apiKey, creds.baseUrl, opts.clientName))
-        return await body({ client, apiKey: creds.apiKey, baseUrl, logger }, input)
+        const options = clientOptions(creds.apiKey, creds.baseUrl, opts.clientName)
+        const api = new TextbeeApi({ ...options, headers: requestHeaders })
+        return await body(
+          { api, apiKey: creds.apiKey, baseUrl, logger, signal: ctx?.signal },
+          input,
+        )
       } catch (err) {
         return errorResult(err, { baseUrl, logger })
       }
@@ -280,7 +321,12 @@ export function buildToolDefinitions(opts: BuildOptions): TextbeeToolDefinition[
       }
     }
 
-    const result = await env.client.sendSms({
+    // Taken before the call and moved back 2 s, so a reply that arrives at
+    // once is still at or after it.
+    const sentAt = isoSeconds(Date.now() - 2_000)
+    // No abort signal: a send cut off midway may still go out, and the agent
+    // would then not know it.
+    const result = (await env.api.sendSms({
       message: input.message,
       recipients,
       ...(deviceId !== undefined ? { deviceId } : {}),
@@ -290,7 +336,7 @@ export function buildToolDefinitions(opts: BuildOptions): TextbeeToolDefinition[
           ? { simSubscriptionId: input.sim_subscription_id }
           : {}),
       ...(input.scheduled_at !== undefined ? { scheduledAt: input.scheduled_at } : {}),
-    })
+    })) as Record<string, unknown>
 
     const segments = countSmsSegments(input.message)
     const segmentNote = `Message is ${input.message.length} chars, ${segments.segments} SMS segment${
@@ -298,16 +344,17 @@ export function buildToolDefinitions(opts: BuildOptions): TextbeeToolDefinition[
     } (${segments.encoding}).`
 
     const lines: string[] = []
-    if ('smsBatchId' in result && typeof result.smsBatchId === 'string') {
+    if (result && typeof result.smsBatchId === 'string') {
+      const recipientCount = Number(result.recipientCount ?? recipients.length)
       lines.push(
-        `Accepted for delivery to ${result.recipientCount} recipient${
-          result.recipientCount === 1 ? '' : 's'
+        `Accepted for delivery to ${recipientCount} recipient${
+          recipientCount === 1 ? '' : 's'
         }.${input.scheduled_at ? ` Scheduled for ${input.scheduled_at}.` : ''}`,
       )
       lines.push(segmentNote)
       lines.push(`sms_batch_id: ${result.smsBatchId}`)
       lines.push(
-        `Check per-recipient delivery with get_messages sms_batch_id="${result.smsBatchId}". ` +
+        `Check per-recipient delivery with get_message_status sms_batch_id="${result.smsBatchId}". ` +
           'Status delivered rarely changes. failed and unknown can still change.',
       )
     } else {
@@ -321,6 +368,10 @@ export function buildToolDefinitions(opts: BuildOptions): TextbeeToolDefinition[
           'look up. Confirm delivery with get_messages direction="sent" or on the receiving phone.',
       )
     }
+    lines.push(`sent_at: ${sentAt}`)
+    lines.push(
+      'To wait for a reply, call wait_for_incoming_sms with from=[the recipient] and since=sent_at.',
+    )
 
     const text = lines.join('\n')
     if (opts.sendDedupe && dedupeKey) {
@@ -347,7 +398,7 @@ export function buildToolDefinitions(opts: BuildOptions): TextbeeToolDefinition[
     const direction = input.direction ?? (input.sms_batch_id ? 'all' : 'received')
     const order = input.order ?? 'desc'
 
-    const list = await env.client.getMessages({
+    const list = await env.api.getMessages({
       direction,
       limit: input.limit ?? 25,
       ...(input.search !== undefined ? { search: input.search } : {}),
@@ -359,7 +410,7 @@ export function buildToolDefinitions(opts: BuildOptions): TextbeeToolDefinition[
       ...(input.from !== undefined ? { from: input.from } : {}),
       ...(input.to !== undefined ? { to: input.to } : {}),
       order,
-    })
+    }, env.signal)
 
     return {
       content: [
@@ -376,7 +427,7 @@ export function buildToolDefinitions(opts: BuildOptions): TextbeeToolDefinition[
   }
 
   const listDevicesBody = async (env: CallEnv): Promise<ToolResult> => {
-    const devices = await env.client.getDevices()
+    const devices = await env.api.getDevices(env.signal)
     return { content: [{ type: 'text', text: formatDevices(devices) }] }
   }
 
@@ -410,8 +461,71 @@ export function buildToolDefinitions(opts: BuildOptions): TextbeeToolDefinition[
       annotations: { readOnlyHint: true, openWorldHint: true },
       handler: withClient((env) => listDevicesBody(env)),
     },
+    {
+      name: 'wait_for_incoming_sms',
+      title: 'Wait for incoming SMS',
+      description: WAIT_FOR_INCOMING_SMS_DESCRIPTION,
+      inputSchema: waitForIncomingSmsShape,
+      annotations: { readOnlyHint: true, openWorldHint: true },
+      handler: withClient(waitForIncomingSms),
+    },
+    {
+      name: 'get_message_status',
+      title: 'Get message status',
+      description: GET_MESSAGE_STATUS_DESCRIPTION,
+      inputSchema: getMessageStatusShape,
+      annotations: { readOnlyHint: true, openWorldHint: true },
+      handler: withClient(getMessageStatus),
+    },
+    {
+      name: 'get_plan_and_usage',
+      title: 'Get plan and usage',
+      description: GET_PLAN_AND_USAGE_DESCRIPTION,
+      inputSchema: undefined,
+      annotations: { readOnlyHint: true, openWorldHint: true },
+      handler: withClient((env) => getPlanAndUsage(env)),
+    },
+    {
+      name: 'list_webhooks',
+      title: 'List webhooks',
+      description: LIST_WEBHOOKS_DESCRIPTION,
+      inputSchema: undefined,
+      annotations: { readOnlyHint: true, openWorldHint: true },
+      handler: withClient((env) => listWebhooks(env)),
+    },
+    {
+      name: 'create_webhook',
+      title: 'Create webhook',
+      description: CREATE_WEBHOOK_DESCRIPTION,
+      inputSchema: createWebhookShape,
+      annotations: WEBHOOK_WRITE_ANNOTATIONS,
+      handler: withClient(createWebhook),
+    },
+    {
+      name: 'update_webhook',
+      title: 'Update webhook',
+      description: UPDATE_WEBHOOK_DESCRIPTION,
+      inputSchema: updateWebhookShape,
+      annotations: WEBHOOK_WRITE_ANNOTATIONS,
+      handler: withClient(updateWebhook),
+    },
+    {
+      name: 'get_conversation',
+      title: 'Get conversation',
+      description: GET_CONVERSATION_DESCRIPTION,
+      inputSchema: getConversationShape,
+      annotations: { readOnlyHint: true, openWorldHint: true },
+      handler: withClient(getConversation),
+    },
   ]
 }
+
+const WEBHOOK_WRITE_ANNOTATIONS = {
+  readOnlyHint: false,
+  destructiveHint: true,
+  idempotentHint: false,
+  openWorldHint: true,
+} as const
 
 export function registerTextbeeTools(server: McpServer, opts: BuildOptions): void {
   for (const tool of buildToolDefinitions(opts)) {

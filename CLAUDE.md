@@ -6,7 +6,10 @@ Project instructions for Claude when working in the textbee-mcp repo.
 
 `@textbee/mcp`: a stdio MCP server that lets Claude Desktop, Claude Code, Cursor, and
 any MCP client send and read SMS through a textbee.dev account. A thin wrapper over
-`@textbee/sdk`; the SDK is the only HTTP client, there is no code generation.
+the textbee API. `src/api.ts` is the only HTTP client: it sends the same headers as
+`@textbee/sdk` and throws the SDK's `TextbeeError`, and it adds what the SDK lacks
+(host request headers, abort signals, newer routes). The SDK still provides types,
+`TextbeeError` and SMS segment counting. There is no code generation.
 
 ## Hard rules
 
@@ -25,6 +28,8 @@ any MCP client send and read SMS through a textbee.dev account. A thin wrapper o
   transport, no fetch patching. Only `src/bin.ts` touches `process`.
 - Tool handlers never close over a process-global API key; credentials come from the
   per-call `CredentialResolver`.
+- Webhook signing secrets are printed only once, by `create_webhook` and by
+  `update_webhook` with `new_signing_secret`. Every other output masks them.
 
 ## Commands
 
@@ -38,7 +43,12 @@ any MCP client send and read SMS through a textbee.dev account. A thin wrapper o
 
 - `bin.ts` stdio bootstrap: loads env config, installs the fetch timeout, connects.
 - `index.ts` library entry, re-exports only.
-- `tools.ts` the 3 tool definitions, descriptions, zod shapes, and the McpServer factory.
+- `tools.ts` the tool list, the send, read and device tools, `withClient`, and the McpServer factory.
+- `api.ts` the HTTP client every tool uses; `requestHeaders` reach every request here.
+- `call-env.ts` per-call environment and small result and time helpers.
+- `wait.ts` `wait_for_incoming_sms`: polling, back-off, cancellation, result text.
+- `number-match.ts` the loose number rule (ending match, 7-digit minimum, sender names exact).
+- `message-status.ts`, `usage.ts`, `webhooks.ts`, `conversation.ts` one tool family each.
 - `config.ts` env parsing, `normalizeBaseUrl`, VERSION, stderr logger.
 - `credentials.ts` static (stdio) and authInfo-extra (remote host) credential resolvers.
 - `errors.ts` the single error-to-text mapper, including the two distinct 429s.
@@ -53,5 +63,7 @@ any MCP client send and read SMS through a textbee.dev account. A thin wrapper o
 2. `pnpm test`, `pnpm run typecheck`, `pnpm run check:hygiene` all pass.
 3. `node -e "import('./dist/index.js').then(()=>console.error('ok'))"` prints ok and
    exits; if it hangs, the library entry gained a side effect.
-4. `pnpm inspect` shows exactly 3 tools: send_sms, get_messages, list_devices.
+4. `pnpm inspect` shows exactly 10 tools: send_sms, get_messages, list_devices,
+   wait_for_incoming_sms, get_message_status, get_plan_and_usage, list_webhooks,
+   create_webhook, update_webhook, get_conversation.
 5. Keyless `node dist/bin.js` prints one stderr ready line and nothing on stdout.

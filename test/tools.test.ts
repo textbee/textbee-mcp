@@ -49,9 +49,20 @@ afterEach(() => {
 })
 
 describe('tool surface', () => {
-  it('exposes exactly three tools', () => {
+  it('exposes exactly ten tools', () => {
     const names = buildToolDefinitions(buildOptions()).map((t) => t.name)
-    expect(names).toEqual(['send_sms', 'get_messages', 'list_devices'])
+    expect(names).toEqual([
+      'send_sms',
+      'get_messages',
+      'list_devices',
+      'wait_for_incoming_sms',
+      'get_message_status',
+      'get_plan_and_usage',
+      'list_webhooks',
+      'create_webhook',
+      'update_webhook',
+      'get_conversation',
+    ])
   })
 
   it('marks the reads read-only and the send not', () => {
@@ -73,7 +84,7 @@ describe('tool surface', () => {
     const registered = buildToolDefinitions(buildOptions()).map((t) => t.name)
     const mentioned = resultText(result).match(/\b(get_sms_status|get_received_sms)\b/g)
     expect(mentioned).toBeNull()
-    for (const name of resultText(result).match(/\b(send_sms|get_messages|list_devices)\b/g) ?? []) {
+    for (const name of resultText(result).match(/\b(?:send|get|list|wait|create|update)_[a-z_]+\b/g) ?? []) {
       expect(registered).toContain(name)
     }
   })
@@ -101,7 +112,7 @@ describe('send_sms', () => {
     })
     const text = resultText(result)
     expect(text).toContain('sms_batch_id: b123')
-    expect(text).toContain('get_messages sms_batch_id="b123"')
+    expect(text).toContain('get_message_status sms_batch_id="b123"')
     expect(text).toContain('2 recipients')
     expect(text).toMatch(/1 SMS segment/)
   })

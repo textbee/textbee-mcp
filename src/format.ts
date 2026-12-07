@@ -26,7 +26,7 @@ export function truncate(text: string, max = BODY_PREVIEW_CHARS): string {
   return `${text.slice(0, max)}... [truncated, ${text.length} chars total]`
 }
 
-function messageBody(m: Message): string {
+export function messageBody(m: Message): string {
   if (typeof m.message === 'string' && m.message.length > 0) {
     return truncate(m.message)
   }
@@ -36,7 +36,7 @@ function messageBody(m: Message): string {
   return '[no text]'
 }
 
-function formatMessageLine(m: Message, index: number): string {
+export function formatMessageLine(m: Message, index: number): string {
   const direction = messageDirection(m)
   const when = m.createdAt ?? m.receivedAt ?? m.requestedAt ?? 'unknown time'
   const party =
