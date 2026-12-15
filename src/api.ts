@@ -61,7 +61,11 @@ export interface MessageQuery {
 }
 
 export interface SendSmsBody {
-  message: string
+  /** Absent when templateId is sent. */
+  message?: string
+  templateId?: string
+  variables?: Record<string, string | number | boolean | null>
+  strictVariables?: boolean
   recipients: string[]
   deviceId?: string
   simSlotIndex?: number
@@ -117,6 +121,29 @@ export interface WebhookChanges {
   deviceIds?: string[]
   isActive?: boolean
   signingSecret?: string
+}
+
+/** GET /gateway/templates rows. */
+export interface MessageTemplate {
+  id: string
+  name: string
+  body: string
+  variables: string[]
+  lastUsedAt: string | null
+  useCount: number
+  createdAt?: string
+  updatedAt?: string
+}
+
+export interface TemplateList {
+  data: MessageTemplate[]
+  meta: { page: number; limit: number; total: number; totalPages: number }
+}
+
+export interface TemplateQuery {
+  page?: number | undefined
+  limit?: number | undefined
+  search?: string | undefined
 }
 
 /** A 2xx answer that is not the JSON the route returns, for example a proxy's HTML page. */
@@ -213,6 +240,37 @@ export class TextbeeApi {
       data: listData(list, 'GET /gateway/messages'),
       meta: list.meta ?? { limit: query.limit ?? 0 },
     }
+  }
+
+  async listTemplates(query: TemplateQuery, signal?: AbortSignal): Promise<TemplateList> {
+    const list = await this.request<TemplateList>('GET', '/gateway/templates', {
+      query: { page: query.page, limit: query.limit, search: query.search },
+      signal,
+    })
+    const data = listData<MessageTemplate>(list, 'GET /gateway/templates')
+    const meta = list.meta ?? {
+      page: query.page ?? 1,
+      limit: query.limit ?? data.length,
+      total: data.length,
+      totalPages: 1,
+    }
+    return { data, meta }
+  }
+
+  async createTemplate(body: { name: string; body: string }): Promise<MessageTemplate> {
+    const payload = await this.request<unknown>('POST', '/gateway/templates', { body })
+    return templateData(payload, 'POST /gateway/templates')
+  }
+
+  async updateTemplate(id: string, body: { name?: string; body?: string }): Promise<MessageTemplate> {
+    const payload = await this.request<unknown>('PATCH', `/gateway/templates/${encodeURIComponent(id)}`, {
+      body,
+    })
+    return templateData(payload, 'PATCH /gateway/templates/:id')
+  }
+
+  async deleteTemplate(id: string): Promise<void> {
+    await this.request<unknown>('DELETE', `/gateway/templates/${encodeURIComponent(id)}`)
   }
 
   async getUsage(signal?: AbortSignal): Promise<Usage> {
@@ -328,6 +386,14 @@ export class TextbeeApi {
 
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308])
 const MAX_REDIRECTS = 3
+
+function templateData(payload: unknown, route: string): MessageTemplate {
+  const template: unknown = unwrapData(payload)
+  if (!isPlainObject(template) || typeof template.id !== 'string') {
+    throw new UnexpectedResponseError(`${route} did not return the template.`)
+  }
+  return template as unknown as MessageTemplate
+}
 
 function unwrapData<T>(payload: T | { data: T }): T {
   if (payload && typeof payload === 'object' && 'data' in payload) {

@@ -6,7 +6,7 @@
 
 MCP server for [textbee.dev](https://textbee.dev), the open source SMS gateway that turns an Android phone into an SMS API. Gives Claude, Cursor, and any MCP client the ability to send and read SMS through your own phone and your own number.
 
-Ten tools: send and read SMS, wait for a reply, check delivery, see plan usage, and manage webhooks. No per-message markup, works with self-hosted textbee instances.
+Fourteen tools: send and read SMS, wait for a reply, check delivery, see plan usage, and manage webhooks and message templates. No per-message markup, works with self-hosted textbee instances.
 
 ## Setup
 
@@ -26,7 +26,7 @@ These use the hosted endpoint at `https://mcp.textbee.dev/mcp`, which runs the s
 
 One connection works on the web, in Claude Desktop, and in the Claude mobile apps (the mobile apps cannot add connectors themselves). On Team and Enterprise plans, an owner adds the connector for the organization first.
 
-The connector gets its own limited access. It can send SMS from your devices, read sent and received messages, and see your devices. Its tools also show plan usage and manage webhooks. It cannot change your account, billing or API keys. textbee sends you an email for each new connection. To disconnect an app, open **API Keys**, then **Connected apps** in the dashboard.
+The connector gets its own limited access. It can send SMS from your devices, read sent and received messages, and see your devices. Its tools also show plan usage, manage webhooks, and list, create, update and delete message templates. It cannot change your account, billing or API keys. textbee sends you an email for each new connection. To disconnect an app, open **API Keys**, then **Connected apps** in the dashboard.
 
 ### Claude Code
 
@@ -84,6 +84,8 @@ npm install -g @textbee/mcp
 
 Send an SMS to one or more phone numbers or short codes. Recipients are sent as given. A local number or short code reaches recipients in the sending phone's country. For a number in another country, use international format with the country code (for example `+15550100123`). The sending phone is chosen automatically: your default device, otherwise the enabled device with the most recent heartbeat. Optional `device_id`, `sim_number`, `sim_subscription_id`, and `scheduled_at`. `sim_number` picks the SIM: `1` for SIM 1, `2` for SIM 2. Omit it and the phone uses its default SIM. If the SIM slot is empty, the message fails and is never sent from another SIM. `sim_subscription_id` is an older option. Android can change it after a SIM swap, so prefer `sim_number`. If both are given, only `sim_number` is used. Returns an `sms_batch_id` for delivery checks when the account uses the SMS queue, and a `sent_at` time to pass to `wait_for_incoming_sms`.
 
+To send a saved template, pass `template_id` (from `list_templates`) in place of `message`, and the values in `variables`, for example `{"name": "Ana", "order_id": "A-1042"}`. textbee fills in the template and sends it. A missing or empty value gets the template default, or becomes empty text. With `strict_variables: true`, a variable with no value and no default stops the send instead, and the error names the variables.
+
 ### get_messages
 
 Read messages across every device on the account. Defaults to received messages, newest first. Filter by `direction` (`received`, `sent`, `all`), free-text `search`, `sms_batch_id` (per-recipient delivery status of a send), `device_ids`, and a `from`/`to` time window. Supports cursor pagination for polling without duplicates or gaps.
@@ -103,6 +105,14 @@ Delivery status of a send. Pass the `sms_batch_id` from `send_sms`. Shows a coun
 ### get_plan_and_usage
 
 The plan, message limits, messages used and left today and this period, the bulk send limit, devices and webhooks in use, and the renewal date. Self-hosted servers without this route say so.
+
+### list_templates
+
+The saved message templates on the account, last used first: id, name, variable names, text, and how often each was used. Optional `search` (part of the name), `page`, and `limit` (default 25, up to 100). The result says when there is a next page. Reads only. Pass an id to `send_sms` as `template_id`.
+
+### create_template, update_template, delete_template
+
+Save, change, and delete templates. `create_template` takes a `name` (1 to 60 characters, unique on the account) and a `body` (1 to 1600 characters). In the body, `{{ name }}` is a variable, and `{{ name | there }}` uses `there` when the value is empty. `update_template` takes the `template_id` and a new `name`, `body`, or both. `delete_template` takes the `template_id` and cannot be undone. Your plan sets how many templates the account can hold. At the limit, `create_template` saves nothing, and the result says so. Agents are told to change templates only when you ask.
 
 ### get_conversation
 

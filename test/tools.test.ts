@@ -49,7 +49,7 @@ afterEach(() => {
 })
 
 describe('tool surface', () => {
-  it('exposes exactly ten tools', () => {
+  it('exposes exactly fourteen tools', () => {
     const names = buildToolDefinitions(buildOptions()).map((t) => t.name)
     expect(names).toEqual([
       'send_sms',
@@ -61,6 +61,10 @@ describe('tool surface', () => {
       'list_webhooks',
       'create_webhook',
       'update_webhook',
+      'list_templates',
+      'create_template',
+      'update_template',
+      'delete_template',
       'get_conversation',
     ])
   })

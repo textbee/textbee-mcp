@@ -3,7 +3,7 @@ import { countSmsSegments } from '@textbee/sdk'
 import { z } from 'zod'
 import { TextbeeApi } from './api.js'
 import type { CallEnv } from './call-env.js'
-import { isoSeconds } from './call-env.js'
+import { inputError, isoSeconds } from './call-env.js'
 import { TEXTBEE_DEFAULT_BASE_URL, VERSION, stderrLogger } from './config.js'
 import {
   GET_CONVERSATION_DESCRIPTION,
@@ -19,6 +19,20 @@ import {
   getMessageStatus,
   getMessageStatusShape,
 } from './message-status.js'
+import {
+  CREATE_TEMPLATE_DESCRIPTION,
+  DELETE_TEMPLATE_DESCRIPTION,
+  LIST_TEMPLATES_DESCRIPTION,
+  UPDATE_TEMPLATE_DESCRIPTION,
+  createTemplate,
+  createTemplateShape,
+  deleteTemplate,
+  deleteTemplateShape,
+  listTemplates,
+  listTemplatesShape,
+  updateTemplate,
+  updateTemplateShape,
+} from './templates.js'
 import { GET_PLAN_AND_USAGE_DESCRIPTION, getPlanAndUsage } from './usage.js'
 import {
   WAIT_FOR_INCOMING_SMS_DESCRIPTION,
@@ -75,7 +89,9 @@ const SEND_SMS_DESCRIPTION =
   'quota, so do not send speculatively and do not retry a send that may already have gone ' +
   'out. When the account has SMS queueing enabled the result includes an sms_batch_id; ' +
   'pass it to get_message_status to check per-recipient delivery. The result also has a ' +
-  'sent_at time; pass it as since to wait_for_incoming_sms to wait for a reply.'
+  'sent_at time; pass it as since to wait_for_incoming_sms to wait for a reply. To send a ' +
+  'saved template, get its id and variable names from list_templates and pass template_id ' +
+  'with a value for each variable in variables, in place of message.'
 
 const GET_MESSAGES_DESCRIPTION =
   'Read the SMS messages on the user\'s textbee account, covering every device, no device ' +
@@ -100,9 +116,37 @@ const sendSmsShape = {
     .string()
     .min(1)
     .max(1600)
+    .optional()
     .describe(
-      'The SMS body, plain text. Long messages are split into segments by the carrier ' +
+      'The SMS body, plain text. Required unless template_id is given; never send both. ' +
+        'Long messages are split into segments by the carrier ' +
         'and each segment counts against the quota; the result reports the segment count.',
+    ),
+  template_id: z
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      'Id of a saved template, from list_templates. Send it in place of message: textbee ' +
+        'fills the template variables from variables and sends the result. Use it only when ' +
+        'the user asks for a saved template.',
+    ),
+  variables: z
+    .record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()]))
+    .optional()
+    .describe(
+      'Values for the template variables, by variable name, for example ' +
+        '{"name": "Ana", "order_id": "A-1042"}. Used only with template_id. list_templates ' +
+        'shows the variable names. A missing, empty or null value gets the default from ' +
+        '{{ name | default }}, or becomes empty text. At most 100 values.',
+    ),
+  strict_variables: z
+    .boolean()
+    .optional()
+    .describe(
+      'Used only with template_id. true makes textbee refuse the send, and send nothing, ' +
+        'when a variable without a default has no value. The error names the variables. Pass ' +
+        'true unless the user is fine with blank gaps in the text. Default false.',
     ),
   recipients: z
     .array(z.string().min(3))
@@ -295,12 +339,29 @@ export function buildToolDefinitions(opts: BuildOptions): TextbeeToolDefinition[
 
   const sendSmsBody = async (env: CallEnv, rawInput: unknown): Promise<ToolResult> => {
     const input = rawInput as {
-      message: string
+      message?: string
+      template_id?: string
+      variables?: Record<string, string | number | boolean | null>
+      strict_variables?: boolean
       recipients: string[]
       device_id?: string
       sim_number?: number
       sim_subscription_id?: number
       scheduled_at?: string
+    }
+
+    const templateId = input.template_id?.trim() || undefined
+    if (input.message !== undefined && templateId !== undefined) {
+      return inputError('Not sent. Give message or template_id, not both.')
+    }
+    if (input.message === undefined && templateId === undefined) {
+      return inputError('Not sent. Give the message text, or a template_id from list_templates.')
+    }
+    if (templateId === undefined && (input.variables !== undefined || input.strict_variables !== undefined)) {
+      return inputError('Not sent. variables and strict_variables work only with template_id.')
+    }
+    if (input.variables !== undefined && Object.keys(input.variables).length > 100) {
+      return inputError('Not sent. variables holds at most 100 values.')
     }
 
     const invalid = input.recipients.filter((r) => !isValidRecipient(r))
@@ -322,7 +383,7 @@ export function buildToolDefinitions(opts: BuildOptions): TextbeeToolDefinition[
     const deviceId = input.device_id?.trim() || undefined
 
     const dedupeKey = opts.sendDedupe
-      ? sendDedupeKey(env.apiKey, input.message, recipients)
+      ? sendDedupeKey(env.apiKey, dedupeText(input.message, templateId, input), recipients)
       : undefined
     if (opts.sendDedupe && dedupeKey) {
       const earlier = opts.sendDedupe.check(dedupeKey)
@@ -346,7 +407,15 @@ export function buildToolDefinitions(opts: BuildOptions): TextbeeToolDefinition[
     // No abort signal: a send cut off midway may still go out, and the agent
     // would then not know it.
     const sent = await env.api.sendSms({
-      message: input.message,
+      ...(templateId !== undefined
+        ? {
+            templateId,
+            ...(input.variables !== undefined ? { variables: input.variables } : {}),
+            ...(input.strict_variables !== undefined
+              ? { strictVariables: input.strict_variables }
+              : {}),
+          }
+        : { message: input.message as string }),
       recipients,
       ...(deviceId !== undefined ? { deviceId } : {}),
       ...(input.sim_number !== undefined
@@ -362,10 +431,14 @@ export function buildToolDefinitions(opts: BuildOptions): TextbeeToolDefinition[
     // after it even when the two clocks differ.
     const sentAt = isoSeconds(Math.min(localTime, sent.serverTime ?? localTime) - 2_000)
 
-    const segments = countSmsSegments(input.message)
-    const segmentNote = `Message is ${input.message.length} chars, ${segments.segments} SMS segment${
-      segments.segments === 1 ? '' : 's'
-    } (${segments.encoding}).`
+    // A template is filled in by textbee, so the text and its segments are not known here.
+    let segmentNote = `Sent from template ${templateId}.`
+    if (input.message !== undefined) {
+      const segments = countSmsSegments(input.message)
+      segmentNote = `Message is ${input.message.length} chars, ${segments.segments} SMS segment${
+        segments.segments === 1 ? '' : 's'
+      } (${segments.encoding}).`
+    }
 
     const lines: string[] = []
     if (typeof result.smsBatchId === 'string') {
@@ -553,6 +626,53 @@ export function buildToolDefinitions(opts: BuildOptions): TextbeeToolDefinition[
       handler: withClient(updateWebhook),
     },
     {
+      name: 'list_templates',
+      title: 'List templates',
+      description: LIST_TEMPLATES_DESCRIPTION,
+      inputSchema: listTemplatesShape,
+      annotations: { readOnlyHint: true, openWorldHint: true },
+      handler: withClient(listTemplates),
+    },
+    {
+      name: 'create_template',
+      title: 'Create template',
+      description: CREATE_TEMPLATE_DESCRIPTION,
+      inputSchema: createTemplateShape,
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: false,
+        openWorldHint: true,
+      },
+      handler: withClient(createTemplate),
+    },
+    {
+      name: 'update_template',
+      title: 'Update template',
+      description: UPDATE_TEMPLATE_DESCRIPTION,
+      inputSchema: updateTemplateShape,
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: true,
+        idempotentHint: true,
+        openWorldHint: true,
+      },
+      handler: withClient(updateTemplate),
+    },
+    {
+      name: 'delete_template',
+      title: 'Delete template',
+      description: DELETE_TEMPLATE_DESCRIPTION,
+      inputSchema: deleteTemplateShape,
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: true,
+        idempotentHint: true,
+        openWorldHint: true,
+      },
+      handler: withClient(deleteTemplate),
+    },
+    {
       name: 'get_conversation',
       title: 'Get conversation',
       description: GET_CONVERSATION_DESCRIPTION,
@@ -561,6 +681,20 @@ export function buildToolDefinitions(opts: BuildOptions): TextbeeToolDefinition[
       handler: withClient(getConversation),
     },
   ]
+}
+
+/**
+ * What a send says, for the duplicate check: the text, or the template and its
+ * values. The NUL start keeps a template send from matching a typed message.
+ */
+function dedupeText(
+  message: string | undefined,
+  templateId: string | undefined,
+  input: { variables?: Record<string, unknown>; strict_variables?: boolean },
+): string {
+  if (templateId === undefined) return message ?? ''
+  const variables = Object.entries(input.variables ?? {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+  return `\u0000template|${templateId}|${JSON.stringify(variables)}|${input.strict_variables === true}`
 }
 
 const WEBHOOK_WRITE_ANNOTATIONS = {
