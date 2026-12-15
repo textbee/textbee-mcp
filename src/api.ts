@@ -61,7 +61,11 @@ export interface MessageQuery {
 }
 
 export interface SendSmsBody {
-  message: string
+  /** Absent when templateId is sent. */
+  message?: string
+  templateId?: string
+  variables?: Record<string, string | number | boolean | null>
+  strictVariables?: boolean
   recipients: string[]
   deviceId?: string
   simSlotIndex?: number
@@ -117,6 +121,29 @@ export interface WebhookChanges {
   deviceIds?: string[]
   isActive?: boolean
   signingSecret?: string
+}
+
+/** GET /gateway/templates rows. */
+export interface MessageTemplate {
+  id: string
+  name: string
+  body: string
+  variables: string[]
+  lastUsedAt: string | null
+  useCount: number
+  createdAt?: string
+  updatedAt?: string
+}
+
+export interface TemplateList {
+  data: MessageTemplate[]
+  meta: { page: number; limit: number; total: number; totalPages: number }
+}
+
+export interface TemplateQuery {
+  page?: number | undefined
+  limit?: number | undefined
+  search?: string | undefined
 }
 
 /** A 2xx answer that is not the JSON the route returns, for example a proxy's HTML page. */
@@ -213,6 +240,21 @@ export class TextbeeApi {
       data: listData(list, 'GET /gateway/messages'),
       meta: list.meta ?? { limit: query.limit ?? 0 },
     }
+  }
+
+  async listTemplates(query: TemplateQuery, signal?: AbortSignal): Promise<TemplateList> {
+    const list = await this.request<TemplateList>('GET', '/gateway/templates', {
+      query: { page: query.page, limit: query.limit, search: query.search },
+      signal,
+    })
+    const data = listData<MessageTemplate>(list, 'GET /gateway/templates')
+    const meta = list.meta ?? {
+      page: query.page ?? 1,
+      limit: query.limit ?? data.length,
+      total: data.length,
+      totalPages: 1,
+    }
+    return { data, meta }
   }
 
   async getUsage(signal?: AbortSignal): Promise<Usage> {
