@@ -88,7 +88,9 @@ export const createBulkJobShape = {
     )
     .min(1)
     .max(5000)
-    .describe('The recipients, 1 to 5,000. A number listed twice gets one message.'),
+    .describe(
+      'The recipients, 1 to 5,000, and no more than the bulk limit of the plan. A number listed twice gets one message.',
+    ),
   strict_variables: z
     .boolean()
     .optional()
@@ -134,7 +136,7 @@ export const listBulkJobsShape = {
     .enum(['queued', 'running', 'paused', 'completed', 'cancelled', 'failed'])
     .optional()
     .describe('Only jobs with this status.'),
-  page: z.number().int().min(1).optional().describe('Page number, from 1. Default 1.'),
+  page: z.number().int().min(1).max(10000).optional().describe('Page number, 1 to 10,000. Default 1.'),
   limit: z.number().int().min(1).max(100).optional().describe('Jobs per page, 1 to 100. Default 10.'),
 }
 
