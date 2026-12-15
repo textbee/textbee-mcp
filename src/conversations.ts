@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { inputError, parseIsoTime, textResult } from './call-env.js'
+import { TIME_INPUT_FORMAT, inputError, parseIsoTime, textResult, timeInputError } from './call-env.js'
 import type { CallEnv } from './call-env.js'
 import type { Conversation } from './api.js'
 import type { ToolResult } from './types.js'
@@ -60,8 +60,9 @@ export const markConversationReadShape = {
     .min(1)
     .optional()
     .describe(
-      'ISO 8601 time to mark read up to, with a timezone, for example the time of the newest ' +
-        'message you showed. Omit for now.',
+      'Mark read up to this time, for example the time of the newest message you showed. ' +
+        TIME_INPUT_FORMAT +
+        ' Omit for now.',
     ),
 }
 
@@ -145,7 +146,7 @@ export async function markConversationRead(env: CallEnv, rawInput: unknown): Pro
   if (input.read_at !== undefined) {
     const ms = parseIsoTime(input.read_at)
     if (ms === undefined) {
-      return inputError('read_at is not a valid time. Use ISO 8601 with a timezone, for example 2026-12-15T10:00:00Z.')
+      return timeInputError('read_at')
     }
     readAt = new Date(ms).toISOString()
   }

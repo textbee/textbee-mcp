@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import { z } from 'zod'
-import { inputError, parseIsoTime, textResult } from './call-env.js'
+import { TIME_INPUT_FORMAT, inputError, parseIsoTime, textResult, timeInputError } from './call-env.js'
 import type { CallEnv } from './call-env.js'
 import type { Webhook, WebhookChanges, WebhookDelivery, WebhookDeliveryList } from './api.js'
 import { isTextbeeError } from './errors.js'
@@ -305,8 +305,8 @@ export const listWebhookDeliveriesShape = {
     .string()
     .min(1)
     .optional()
-    .describe('Start of a time window, ISO 8601 with a timezone. Give from and to together.'),
-  to: z.string().min(1).optional().describe('End of the time window, same format as from.'),
+    .describe('Start of a time window. Give from and to together. ' + TIME_INPUT_FORMAT),
+  to: z.string().min(1).optional().describe('End of the time window. ' + TIME_INPUT_FORMAT),
   page: z.number().int().min(1).optional().describe('Page number, from 1. Default 1.'),
   limit: z.number().int().min(1).max(50).optional().describe('Deliveries per page, 1 to 50. Default 10.'),
 }
@@ -378,9 +378,8 @@ export async function listWebhookDeliveries(env: CallEnv, rawInput: unknown): Pr
   if (input.from !== undefined && input.to !== undefined) {
     const fromMs = parseIsoTime(input.from)
     const toMs = parseIsoTime(input.to)
-    if (fromMs === undefined || toMs === undefined) {
-      return inputError('from and to must be ISO 8601 times with a timezone, for example 2026-12-01T00:00:00Z.')
-    }
+    if (fromMs === undefined) return timeInputError('from')
+    if (toMs === undefined) return timeInputError('to')
     start = new Date(fromMs).toISOString()
     end = new Date(toMs).toISOString()
   }

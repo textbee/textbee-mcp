@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { inputError, textResult } from './call-env.js'
+import { TIME_INPUT_FORMAT, inputError, parseIsoTime, textResult, timeInputError } from './call-env.js'
 import type { CallEnv } from './call-env.js'
 import type { BulkJob, BulkJobList, BulkJobRow } from './api.js'
 import { isTextbeeError } from './errors.js'
@@ -124,7 +124,7 @@ export const createBulkJobShape = {
     .string()
     .min(1)
     .optional()
-    .describe('ISO 8601 time to send at instead of right after the start, for example 2026-12-24T09:00:00Z.'),
+    .describe('When to send instead of right after the start. ' + TIME_INPUT_FORMAT),
 }
 
 export const startBulkJobShape = {
@@ -291,6 +291,9 @@ export async function createBulkJob(env: CallEnv, rawInput: unknown): Promise<To
   }
   if (input.message !== undefined && !input.message.trim()) {
     return inputError('Nothing created. message is empty.')
+  }
+  if (input.scheduled_at !== undefined && parseIsoTime(input.scheduled_at) === undefined) {
+    return timeInputError('scheduled_at', 'Nothing created. ')
   }
 
   const rows: BulkJobRow[] = input.recipients.map((r) => ({

@@ -25,16 +25,33 @@ export function isoSeconds(ms: number): string {
   return new Date(Math.floor(ms / 1000) * 1000).toISOString().replace(/\.000Z$/, 'Z')
 }
 
-// The API rejects a date-time without Z or an offset, because it would be read
-// in the server's time zone. A date alone means UTC midnight.
-const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/
+// A time input needs a date, a time and Z or an offset. A date alone would be
+// read as UTC midnight and a time with no offset in the server's time zone,
+// both wrong by hours for most users.
 const DATETIME_WITH_OFFSET =
   /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:?\d{2})$/i
 
-/** Milliseconds since the epoch, or undefined when the value is not a usable ISO date-time. */
+/** What to send instead, in the error for a time input that parseIsoTime refuses. */
+export const TIME_INPUT_HINT =
+  "Give a full time with the user's UTC offset, such as 2026-12-15T00:00:00+03:00, or a time ending in Z."
+
+/** The format line of every time input description. */
+export const TIME_INPUT_FORMAT =
+  "A full time with the user's UTC offset, such as 2026-12-15T09:00:00+03:00, or a time " +
+  'ending in Z. A date alone or a time without an offset is refused.'
+
+/** The error for a time input that parseIsoTime refuses. lead says what did not happen. */
+export function timeInputError(field: string, lead = ''): ToolResult {
+  return inputError(`${lead}${field} needs a date, a time and a UTC offset. ${TIME_INPUT_HINT}`)
+}
+
+/**
+ * Milliseconds since the epoch, or undefined unless the value has a real date,
+ * a time and Z or an offset. Every time input of every tool goes through this.
+ */
 export function parseIsoTime(value: string): number | undefined {
   const raw = value.trim()
-  if (!DATE_ONLY.test(raw) && !DATETIME_WITH_OFFSET.test(raw)) return undefined
+  if (!DATETIME_WITH_OFFSET.test(raw)) return undefined
   // Date.parse moves 2026-11-31 to 2026-12-01, so the date is checked first.
   const [year, month, day] = raw.slice(0, 10).split('-').map(Number) as [number, number, number]
   // setUTCFullYear keeps years 0 to 99; Date.UTC would read them as 1900 to 1999.

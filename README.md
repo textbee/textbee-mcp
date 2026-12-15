@@ -80,6 +80,8 @@ npm install -g @textbee/mcp
 
 ## Tools
 
+Every time input (`scheduled_at`, `from`, `to`, `since` and `read_at`) needs a date, a time and a UTC offset, such as `2026-12-15T09:00:00+03:00`, or a time ending in `Z`. A date alone or a time without an offset is refused, so no time is read in the wrong time zone.
+
 ### send_sms
 
 Send an SMS to one or more phone numbers or short codes. Recipients are sent as given. A local number or short code reaches recipients in the sending phone's country. For a number in another country, use international format with the country code (for example `+15550100123`). The sending phone is chosen automatically: your default device, otherwise the enabled device with the most recent heartbeat. Optional `device_id`, `sim_number`, `sim_subscription_id`, and `scheduled_at`. `sim_number` picks the SIM: `1` for SIM 1, `2` for SIM 2. Omit it and the phone uses its default SIM. If the SIM slot is empty, the message fails and is never sent from another SIM. `sim_subscription_id` is an older option. Android can change it after a SIM swap, so prefer `sim_number`. If both are given, only `sim_number` is used. Returns an `sms_batch_id` for delivery checks when the account uses the SMS queue, and a `sent_at` time to pass to `wait_for_incoming_sms`.

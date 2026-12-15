@@ -86,12 +86,12 @@ describe('wait_for_incoming_sms input checks', () => {
     [{}, 'Give from, contains, or both.'],
     [{ contains: ['code'], stop_after: 'all' }, 'stop_after "all" needs from'],
     [{ from: ['---'] }, 'Each from item needs a phone number or a sender name'],
-    [{ from: ['+15550100123'], since: 'yesterday' }, 'since must be an ISO 8601 date-time'],
-    [{ from: ['+15550100123'], since: '2026-12-07T10:00:00' }, 'since must be an ISO 8601 date-time'],
+    [{ from: ['+15550100123'], since: 'yesterday' }, 'since needs a date, a time and a UTC offset.'],
+    [{ from: ['+15550100123'], since: '2026-12-07T10:00:00' }, 'since needs a date, a time and a UTC offset.'],
     [{ from: ['+15550100123'], since: '2026-11-29T10:00:00Z' }, 'since can be at most 7 days back.'],
     [{ from: ['+15550100123'], since: '2026-12-07T10:20:00Z' }, 'since is in the future.'],
-    [{ from: ['+15550100123'], since: '2026-11-31T10:00:00Z' }, 'since must be an ISO 8601 date-time'],
-    [{ from: ['+15550100123'], since: '2026-02-29' }, 'since must be an ISO 8601 date-time'],
+    [{ from: ['+15550100123'], since: '2026-11-31T10:00:00Z' }, 'since needs a date, a time and a UTC offset.'],
+    [{ from: ['+15550100123'], since: '2026-02-29' }, 'since needs a date, a time and a UTC offset.'],
   ])('rejects %j before any API call', async (input, message) => {
     vi.useFakeTimers({ now: NOW })
     const result = await tool('wait_for_incoming_sms').handler(input, {})

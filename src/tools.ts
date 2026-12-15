@@ -3,7 +3,7 @@ import { countSmsSegments } from '@textbee/sdk'
 import { z } from 'zod'
 import { TextbeeApi } from './api.js'
 import type { CallEnv } from './call-env.js'
-import { inputError, isoSeconds } from './call-env.js'
+import { TIME_INPUT_FORMAT, inputError, isoSeconds, parseIsoTime, timeInputError } from './call-env.js'
 import { TEXTBEE_DEFAULT_BASE_URL, VERSION, stderrLogger } from './config.js'
 import {
   GET_CONVERSATION_DESCRIPTION,
@@ -238,9 +238,10 @@ const sendSmsShape = {
     .min(1)
     .optional()
     .describe(
-      'ISO 8601 timestamp to send later instead of now, for example ' +
-        '2026-09-01T14:30:00Z. Must be in the future, and requires the account\'s server ' +
-        'to have queueing enabled. Omit to send immediately.',
+      'When to send instead of now. ' +
+        TIME_INPUT_FORMAT +
+        ' Must be in the future, and requires the account\'s server to have queueing enabled. ' +
+        'Omit to send immediately.',
     ),
 }
 
@@ -294,16 +295,16 @@ const getMessagesShape = {
     .min(1)
     .optional()
     .describe(
-      'Inclusive lower bound on when textbee stored the message. ISO 8601 with an ' +
-        'explicit timezone, for example 2026-08-20T00:00:00Z.',
+      'Inclusive lower bound on when textbee stored the message. ' + TIME_INPUT_FORMAT,
     ),
   to: z
     .string()
     .min(1)
     .optional()
     .describe(
-      'Exclusive upper bound, same format as from. Exclusive so consecutive windows ' +
-        'never double-count a boundary message.',
+      'Exclusive upper bound on when textbee stored the message, so consecutive windows ' +
+        'never double-count a boundary message. ' +
+        TIME_INPUT_FORMAT,
     ),
   order: z
     .enum(['desc', 'asc'])
@@ -429,6 +430,9 @@ function allToolDefinitions(opts: BuildOptions): TextbeeToolDefinition[] {
     }
     if (input.variables !== undefined && Object.keys(input.variables).length > 100) {
       return inputError('Not sent. variables holds at most 100 values.')
+    }
+    if (input.scheduled_at !== undefined && parseIsoTime(input.scheduled_at) === undefined) {
+      return timeInputError('scheduled_at', 'Not sent. ')
     }
 
     const invalid = input.recipients.filter((r) => !isValidRecipient(r))
@@ -587,6 +591,11 @@ function allToolDefinitions(opts: BuildOptions): TextbeeToolDefinition[] {
       from?: string
       to?: string
       order?: 'desc' | 'asc'
+    }
+
+    for (const field of ['from', 'to'] as const) {
+      const value = input[field]
+      if (value !== undefined && parseIsoTime(value) === undefined) return timeInputError(field)
     }
 
     // A batch's messages are outbound, so a batch lookup with the "received"
