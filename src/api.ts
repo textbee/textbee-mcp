@@ -97,6 +97,7 @@ export interface Usage {
   bulkSendLimit?: number
   devices?: { used?: number; limit?: number }
   webhooks?: { used?: number; limit?: number }
+  templates?: { used?: number; limit?: number }
 }
 
 export interface Webhook {
@@ -144,6 +145,141 @@ export interface TemplateQuery {
   page?: number | undefined
   limit?: number | undefined
   search?: string | undefined
+}
+
+export interface Conversation {
+  contact: string
+  lastMessage?: {
+    id?: string
+    message?: string
+    direction?: 'sent' | 'received'
+    status?: string
+    createdAt?: string
+    deviceId?: string
+  }
+  unread?: boolean
+}
+
+export interface ConversationList {
+  data: Conversation[]
+  nextCursor: string | null
+  hasMore: boolean
+}
+
+export interface ConversationQuery {
+  search?: string | undefined
+  deviceIds?: string[] | undefined
+  limit?: number | undefined
+  cursor?: string | undefined
+}
+
+export type BulkJobStatus =
+  | 'draft'
+  | 'queued'
+  | 'running'
+  | 'paused'
+  | 'completed'
+  | 'cancelled'
+  | 'failed'
+
+export interface CreateBulkJobBody {
+  messageTemplate?: string
+  templateId?: string
+  deviceId?: string
+  simSlotIndex?: number
+  scheduledAt?: string
+  strictVariables?: boolean
+}
+
+export interface BulkJobRow {
+  phone: string
+  vars?: Record<string, string>
+}
+
+export interface AddBulkJobRowsResult {
+  accepted: number
+  duplicates: number
+  invalid: Array<{ index: number; reason: string }>
+  totalRows: number
+}
+
+/** A bulk job as GET /gateway/bulk-jobs/:id returns it. List rows have no text fields. */
+export interface BulkJob {
+  id: string
+  status: BulkJobStatus
+  deviceId?: string
+  totalRows?: number
+  validRows?: number
+  duplicateRows?: number
+  invalidRows?: number
+  queuedCount?: number
+  sentCount?: number
+  deliveredCount?: number
+  failedCount?: number
+  unknownCount?: number
+  cancelledCount?: number
+  createdAt?: string
+  scheduledAt?: string | null
+  startedAt?: string | null
+  pausedAt?: string | null
+  completedAt?: string | null
+  cancelledAt?: string | null
+  smsBatchId?: string | null
+  error?: string | null
+  messageTemplate?: string
+  unknownVariables?: string[]
+  strictVariables?: boolean
+}
+
+export interface PageMeta {
+  page: number
+  limit: number
+  total: number
+  totalPages: number
+}
+
+export interface BulkJobList {
+  data: BulkJob[]
+  meta: PageMeta
+}
+
+export interface AccountStats {
+  totalSentSMSCount?: number
+  totalReceivedSMSCount?: number
+  totalDeviceCount?: number
+  totalApiKeyCount?: number
+}
+
+export interface WebhookDelivery {
+  _id: string
+  webhookSubscription?: string | { _id?: string }
+  webhookSubscriptionData?: { name?: string }
+  event?: string
+  computedStatus?: string
+  deliveryAttemptCount?: number
+  httpStatusCode?: number
+  responseBody?: string
+  errorType?: string
+  createdAt?: string
+  deliveredAt?: string
+  lastDeliveryAttemptAt?: string
+  nextDeliveryAttemptAt?: string
+}
+
+export interface WebhookDeliveryList {
+  data: WebhookDelivery[]
+  meta: PageMeta
+}
+
+export interface WebhookDeliveryQuery {
+  page?: number | undefined
+  limit?: number | undefined
+  status?: string | undefined
+  eventType?: string | undefined
+  deviceId?: string | undefined
+  webhookSubscriptionId?: string | undefined
+  start?: string | undefined
+  end?: string | undefined
 }
 
 /** A 2xx answer that is not the JSON the route returns, for example a proxy's HTML page. */
@@ -305,6 +441,134 @@ export class TextbeeApi {
       signal,
     })
     return webhookData(payload, 'PATCH /webhooks/:id')
+  }
+
+  async listConversations(query: ConversationQuery, signal?: AbortSignal): Promise<ConversationList> {
+    // { data, nextCursor, hasMore } with no outer wrapper.
+    const page = await this.request<ConversationList>('GET', '/gateway/conversations', {
+      query: {
+        search: query.search,
+        deviceIds: query.deviceIds?.length ? query.deviceIds.join(',') : undefined,
+        limit: query.limit,
+        cursor: query.cursor,
+      },
+      signal,
+    })
+    const data = listData<Conversation>(page, 'GET /gateway/conversations')
+    return {
+      data,
+      nextCursor: typeof page.nextCursor === 'string' ? page.nextCursor : null,
+      hasMore: page.hasMore === true,
+    }
+  }
+
+  async countUnreadConversations(signal?: AbortSignal): Promise<number> {
+    const payload = await this.request<unknown>('GET', '/gateway/conversations/unread-count', { signal })
+    const count = (unwrapData(payload) as { count?: unknown } | undefined)?.count
+    if (typeof count !== 'number') {
+      throw new UnexpectedResponseError('GET /gateway/conversations/unread-count did not return a count.')
+    }
+    return count
+  }
+
+  async markConversationRead(body: { contact: string; readAt?: string }): Promise<void> {
+    await this.request<unknown>('POST', '/gateway/conversations/read', { body })
+  }
+
+  async createBulkJob(body: CreateBulkJobBody): Promise<{ id: string; status: string }> {
+    const payload = await this.request<unknown>('POST', '/gateway/bulk-jobs', { body })
+    const job = unwrapData(payload)
+    if (!isPlainObject(job) || typeof job.id !== 'string') {
+      throw new UnexpectedResponseError('POST /gateway/bulk-jobs did not return the job.')
+    }
+    return job as { id: string; status: string }
+  }
+
+  async addBulkJobRows(id: string, rows: BulkJobRow[]): Promise<AddBulkJobRowsResult> {
+    const payload = await this.request<unknown>(
+      'POST',
+      `/gateway/bulk-jobs/${encodeURIComponent(id)}/rows`,
+      { body: { rows } },
+    )
+    const result = unwrapData(payload)
+    if (!isPlainObject(result) || typeof result.accepted !== 'number') {
+      throw new UnexpectedResponseError('POST /gateway/bulk-jobs/:id/rows did not return the row counts.')
+    }
+    return {
+      accepted: result.accepted,
+      duplicates: typeof result.duplicates === 'number' ? result.duplicates : 0,
+      invalid: Array.isArray(result.invalid) ? (result.invalid as AddBulkJobRowsResult['invalid']) : [],
+      totalRows: typeof result.totalRows === 'number' ? result.totalRows : result.accepted,
+    }
+  }
+
+  async startBulkJob(id: string): Promise<{ id: string; status: string; smsBatchId?: string }> {
+    const payload = await this.request<unknown>('POST', `/gateway/bulk-jobs/${encodeURIComponent(id)}/start`)
+    const job = unwrapData(payload)
+    if (!isPlainObject(job) || typeof job.id !== 'string') {
+      throw new UnexpectedResponseError('POST /gateway/bulk-jobs/:id/start did not return the job.')
+    }
+    return job as { id: string; status: string; smsBatchId?: string }
+  }
+
+  async listBulkJobs(
+    query: { page?: number | undefined; limit?: number | undefined; status?: string | undefined },
+    signal?: AbortSignal,
+  ): Promise<BulkJobList> {
+    // { data, meta } with no outer wrapper.
+    const list = await this.request<BulkJobList>('GET', '/gateway/bulk-jobs', {
+      query: { page: query.page, limit: query.limit, status: query.status },
+      signal,
+    })
+    const data = listData<BulkJob>(list, 'GET /gateway/bulk-jobs')
+    const meta = list.meta ?? {
+      page: query.page ?? 1,
+      limit: query.limit ?? data.length,
+      total: data.length,
+      totalPages: 1,
+    }
+    return { data, meta }
+  }
+
+  /** GET the job, or POST pause, resume or cancel. */
+  async bulkJob(
+    id: string,
+    action?: 'pause' | 'resume' | 'cancel',
+    signal?: AbortSignal,
+  ): Promise<BulkJob> {
+    const path = `/gateway/bulk-jobs/${encodeURIComponent(id)}${action ? `/${action}` : ''}`
+    const payload = await this.request<unknown>(action ? 'POST' : 'GET', path, { signal })
+    const job = unwrapData(payload)
+    if (!isPlainObject(job) || typeof job.id !== 'string') {
+      throw new UnexpectedResponseError(`${action ? 'POST' : 'GET'} ${path} did not return the job.`)
+    }
+    return job as unknown as BulkJob
+  }
+
+  async getStats(signal?: AbortSignal): Promise<AccountStats> {
+    const payload = await this.request<unknown>('GET', '/gateway/stats', { signal })
+    const stats = unwrapData(payload)
+    if (!isPlainObject(stats)) {
+      throw new UnexpectedResponseError('GET /gateway/stats did not return the totals.')
+    }
+    return stats as AccountStats
+  }
+
+  async listWebhookDeliveries(query: WebhookDeliveryQuery, signal?: AbortSignal): Promise<WebhookDeliveryList> {
+    // { data: { data, meta } }
+    const payload = await this.request<unknown>('GET', '/webhooks/notifications', {
+      query: { ...query },
+      signal,
+    })
+    const page = unwrapData(payload) as { data?: unknown; meta?: PageMeta } | undefined
+    const data = listData<WebhookDelivery>(page, 'GET /webhooks/notifications')
+    const meta = page?.meta ?? {
+      page: query.page ?? 1,
+      limit: query.limit ?? data.length,
+      total: data.length,
+      totalPages: 1,
+    }
+    return { data, meta }
   }
 
   async request<T>(method: string, path: string, init: ApiRequestInit = {}): Promise<T> {

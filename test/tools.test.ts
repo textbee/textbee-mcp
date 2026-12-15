@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { buildToolDefinitions, clientOptions } from '../src/tools.js'
+import { CONNECTED_APP_EXCLUDED_TOOLS, buildToolDefinitions, clientOptions } from '../src/tools.js'
 import { VERSION } from '../src/config.js'
 import { createMemorySendDedupe } from '../src/dedupe.js'
 import { staticCredentials } from '../src/credentials.js'
@@ -49,7 +49,7 @@ afterEach(() => {
 })
 
 describe('tool surface', () => {
-  it('exposes exactly fourteen tools', () => {
+  it('exposes exactly twenty-six tools', () => {
     const names = buildToolDefinitions(buildOptions()).map((t) => t.name)
     expect(names).toEqual([
       'send_sms',
@@ -66,7 +66,31 @@ describe('tool surface', () => {
       'update_template',
       'delete_template',
       'get_conversation',
+      'list_conversations',
+      'count_unread_conversations',
+      'mark_conversation_read',
+      'create_bulk_job',
+      'start_bulk_job',
+      'list_bulk_jobs',
+      'get_bulk_job',
+      'pause_bulk_job',
+      'resume_bulk_job',
+      'cancel_bulk_job',
+      'get_account_stats',
+      'list_webhook_deliveries',
     ])
+  })
+
+  it('leaves out the tools a connected app cannot use', () => {
+    const names = buildToolDefinitions(buildOptions({ connectedApp: true })).map((t) => t.name)
+    expect(names).toHaveLength(22)
+    for (const name of CONNECTED_APP_EXCLUDED_TOOLS) expect(names).not.toContain(name)
+    expect(names).toContain('pause_bulk_job')
+    expect(names).toContain('cancel_bulk_job')
+    // No remaining tool text names a tool that is left out.
+    for (const t of buildToolDefinitions(buildOptions({ connectedApp: true }))) {
+      for (const name of CONNECTED_APP_EXCLUDED_TOOLS) expect(t.description).not.toContain(name)
+    }
   })
 
   it('marks the reads read-only and the send not', () => {
@@ -102,7 +126,7 @@ describe('send_sms', () => {
       }),
     )
     const result = await tool('send_sms').handler(
-      { message: 'hello there', recipients: ['+15550100123', '+15550100124'] },
+      { message: 'hello there', recipients: ['+15550100123', '+15550100124'], wait: false },
       {},
     )
 
@@ -233,7 +257,7 @@ describe('send_sms', () => {
     )
     const dedupe = createMemorySendDedupe({ windowMs: 60_000 })
     const def = tool('send_sms', { sendDedupe: dedupe })
-    const input = { message: 'again', recipients: ['+15550100123'] }
+    const input = { message: 'again', recipients: ['+15550100123'], wait: false }
 
     const first = await def.handler(input, {})
     const second = await def.handler(input, {})

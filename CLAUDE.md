@@ -48,7 +48,8 @@ the textbee API. `src/api.ts` is the only HTTP client: it sends the same headers
 - `call-env.ts` per-call environment and small result and time helpers.
 - `wait.ts` `wait_for_incoming_sms`: polling, back-off, cancellation, result text.
 - `number-match.ts` the loose number rule (ending match, 7-digit minimum, sender names exact).
-- `message-status.ts`, `usage.ts`, `webhooks.ts`, `templates.ts`, `conversation.ts` one tool family each.
+- `message-status.ts`, `usage.ts`, `webhooks.ts`, `templates.ts`, `conversation.ts`,
+  `conversations.ts`, `bulk-jobs.ts` one tool family each.
 - `config.ts` env parsing, `normalizeBaseUrl`, VERSION, stderr logger.
 - `credentials.ts` static (stdio) and authInfo-extra (remote host) credential resolvers.
 - `errors.ts` the single error-to-text mapper, including the two distinct 429s.
@@ -63,8 +64,12 @@ the textbee API. `src/api.ts` is the only HTTP client: it sends the same headers
 2. `pnpm test`, `pnpm run typecheck`, `pnpm run check:hygiene` all pass.
 3. `node -e "import('./dist/index.js').then(()=>console.error('ok'))"` prints ok and
    exits; if it hangs, the library entry gained a side effect.
-4. `pnpm inspect` shows exactly 14 tools: send_sms, get_messages, list_devices,
+4. `pnpm inspect` shows exactly 26 tools: send_sms, get_messages, list_devices,
    wait_for_incoming_sms, get_message_status, get_plan_and_usage, list_webhooks,
    create_webhook, update_webhook, list_templates, create_template, update_template,
-   delete_template, get_conversation.
+   delete_template, get_conversation, list_conversations, count_unread_conversations,
+   mark_conversation_read, create_bulk_job, start_bulk_job, list_bulk_jobs,
+   get_bulk_job, pause_bulk_job, resume_bulk_job, cancel_bulk_job, get_account_stats,
+   list_webhook_deliveries. With `connectedApp: true`, 22: the 4 in
+   CONNECTED_APP_EXCLUDED_TOOLS are left out.
 5. Keyless `node dist/bin.js` prints one stderr ready line and nothing on stdout.
