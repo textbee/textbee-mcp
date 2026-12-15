@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.0 (2026-12-15)
 
 - `send_sms` waits up to 10 seconds for the phone to send a queued message and reports the result by status, then gives the user a next step. New `wait` input, default true; pass false for many sends in a row. Scheduled sends, and sends to more than 100 recipients, do not wait.
 - Conversations: `list_conversations`, `count_unread_conversations` and `mark_conversation_read`.
