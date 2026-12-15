@@ -126,7 +126,7 @@ describe('send_sms', () => {
       }),
     )
     const result = await tool('send_sms').handler(
-      { message: 'hello there', recipients: ['+15550100123', '+15550100124'] },
+      { message: 'hello there', recipients: ['+15550100123', '+15550100124'], wait: false },
       {},
     )
 
@@ -257,7 +257,7 @@ describe('send_sms', () => {
     )
     const dedupe = createMemorySendDedupe({ windowMs: 60_000 })
     const def = tool('send_sms', { sendDedupe: dedupe })
-    const input = { message: 'again', recipients: ['+15550100123'] }
+    const input = { message: 'again', recipients: ['+15550100123'], wait: false }
 
     const first = await def.handler(input, {})
     const second = await def.handler(input, {})

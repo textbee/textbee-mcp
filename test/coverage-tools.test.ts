@@ -440,3 +440,156 @@ describe('list_webhook_deliveries', () => {
     expect(fetchMock).not.toHaveBeenCalled()
   })
 })
+
+describe('send_sms short wait for the phone', () => {
+  const SENT = jsonResponse
+  function row(recipient: string, status: string, extra: Record<string, unknown> = {}) {
+    return {
+      _id: `m-${recipient}`,
+      recipient,
+      status,
+      direction: 'sent',
+      type: 'SENT',
+      createdAt: '2026-12-15T10:00:00.000Z',
+      device: { _id: 'dev1', name: 'Pixel 8' },
+      ...extra,
+    }
+  }
+
+  /** The send answer first, then one batch read per poll. */
+  function answers(recipientCount: number, ...reads: Array<unknown[] | Error>) {
+    let call = 0
+    fetchMock.mockImplementation(async (url: URL) => {
+      const path = new URL(String(url)).pathname
+      if (path.endsWith('/send-sms')) {
+        return SENT(200, { data: { success: true, smsBatchId: 'b1', recipientCount } })
+      }
+      const read = reads[Math.min(call++, reads.length - 1)]
+      if (read instanceof Error) throw read
+      return SENT(200, { data: read, meta: { limit: 100 } })
+    })
+  }
+
+  function batchReads(): number {
+    return fetchMock.mock.calls.filter(([u]) => new URL(String(u)).pathname.endsWith('/messages')).length
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers({ now: new Date('2026-12-15T10:00:00.000Z') })
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('returns as soon as no recipient is pending or dispatched', async () => {
+    answers(1, [row('+15550100123', 'pending')], [row('+15550100123', 'sent', { sentAt: '2026-12-15T10:00:03.000Z' })])
+
+    const pending = tool('send_sms').handler({ message: 'hi', recipients: ['+15550100123'] }, {})
+    await vi.advanceTimersByTimeAsync(3_000)
+    const out = text(await pending)
+
+    expect(batchReads()).toBe(2)
+    expect(out).toContain('Sent by the phone (Pixel 8): 1 of 1.')
+    expect(out).toContain('Sent at 2026-12-15T10:00:03.000Z.')
+    expect(out).not.toContain('rarely changes')
+    expect(out.trim().split('\n').pop()).toBe(
+      'Delivery reports usually arrive within a minute. Offer the user to check with ' +
+        'get_message_status sms_batch_id="b1".',
+    )
+    const read = call(1).url
+    expect(read.searchParams.get('smsBatchId')).toBe('b1')
+  })
+
+  it('reads the batch once per poll for many recipients and counts by status', async () => {
+    answers(5, [
+      row('+15550100121', 'sent'),
+      row('+15550100122', 'delivered'),
+      row('+15550100123', 'sent'),
+      row('+15550100124', 'sent'),
+      row('+15550100125', 'pending'),
+    ])
+
+    const pending = tool('send_sms').handler(
+      { message: 'hi', recipients: ['+15550100121', '+15550100122', '+15550100123', '+15550100124', '+15550100125'] },
+      {},
+    )
+    await vi.advanceTimersByTimeAsync(11_000)
+    const out = text(await pending)
+
+    expect(out).toContain('4 of 5 sent (Pixel 8), 1 still waiting for the phone.')
+    // Polls every 1.5 s, and stops at 10 s.
+    expect(batchReads()).toBeGreaterThanOrEqual(6)
+    expect(batchReads()).toBeLessThanOrEqual(7)
+  })
+
+  it('stops at 10 s and says the phone has not picked it up', async () => {
+    answers(1, [row('+15550100123', 'pending')])
+
+    const pending = tool('send_sms').handler({ message: 'hi', recipients: ['+15550100123'] }, {})
+    await vi.advanceTimersByTimeAsync(9_000)
+    let done = false
+    void pending.then(() => (done = true))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(done).toBe(false)
+    await vi.advanceTimersByTimeAsync(1_500)
+    const out = text(await pending)
+
+    expect(out).toContain('The phone (Pixel 8) has not picked up the message yet. It may be offline or asleep.')
+    expect(out).toContain('get_message_status sms_batch_id="b1"')
+  })
+
+  it('does not wait with wait false', async () => {
+    answers(1, [row('+15550100123', 'pending')])
+
+    const out = text(await tool('send_sms').handler({ message: 'hi', recipients: ['+15550100123'], wait: false }, {}))
+
+    expect(batchReads()).toBe(0)
+    expect(out).toContain('Accepted for delivery to 1 recipient.')
+    expect(out).toContain('Offer the user to check with get_message_status sms_batch_id="b1".')
+  })
+
+  it('does not wait for a scheduled send', async () => {
+    answers(1, [row('+15550100123', 'pending')])
+
+    const out = text(
+      await tool('send_sms').handler(
+        { message: 'hi', recipients: ['+15550100123'], scheduled_at: '2026-12-16T09:00:00Z' },
+        {},
+      ),
+    )
+
+    expect(batchReads()).toBe(0)
+    expect(out).toContain(
+      'After 2026-12-16T09:00:00Z, offer the user to check delivery with get_message_status sms_batch_id="b1".',
+    )
+  })
+
+  it('keeps the send accepted when the status read fails', async () => {
+    answers(1, new Error('connection reset'))
+
+    const pending = tool('send_sms').handler({ message: 'hi', recipients: ['+15550100123'] }, {})
+    await vi.advanceTimersByTimeAsync(2_000)
+    const result = await pending
+
+    expect(result.isError).toBeUndefined()
+    const out = text(result)
+    expect(out).toContain('Accepted for delivery to 1 recipient.')
+    expect(out).toContain('The send status could not be read just now. The send itself was accepted.')
+    expect(out).toContain('get_message_status sms_batch_id="b1"')
+  })
+
+  it('lists a failed recipient with its reason', async () => {
+    answers(2, [
+      row('+15550100123', 'sent'),
+      row('+15550100124', 'failed', { errorCode: 'SIM_SLOT_EMPTY', errorMessage: 'No SIM in slot 2' }),
+    ])
+
+    const pending = tool('send_sms').handler({ message: 'hi', recipients: ['+15550100123', '+15550100124'] }, {})
+    await vi.advanceTimersByTimeAsync(2_000)
+    const out = text(await pending)
+
+    expect(out).toContain('1 of 2 sent (Pixel 8), 1 failed.')
+    expect(out).toContain('- +15550100124 failed: No SIM in slot 2')
+  })
+})

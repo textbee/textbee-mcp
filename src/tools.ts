@@ -39,6 +39,7 @@ import {
   markConversationReadShape,
 } from './conversations.js'
 import { sendDedupeKey } from './dedupe.js'
+import { describeWait, waitForPhone } from './send-wait.js'
 import { OPTIONAL_TRUNK_ZERO } from './number-match.js'
 import { errorResult } from './errors.js'
 import { formatDevices, formatMessages } from './format.js'
@@ -124,7 +125,9 @@ const SEND_SMS_DESCRIPTION =
   'from list_devices. Sending costs the user a real message against their textbee plan ' +
   'quota, so do not send speculatively and do not retry a send that may already have gone ' +
   'out. When the account has SMS queueing enabled the result includes an sms_batch_id; ' +
-  'pass it to get_message_status to check per-recipient delivery. The result also has a ' +
+  'pass it to get_message_status to check per-recipient delivery. By default send_sms waits up ' +
+  'to 10 seconds for the phone to send and reports it; pass wait false for many sends in a ' +
+  'row. Tell the user the next step the result gives. The result also has a ' +
   'sent_at time; pass it as since to wait_for_incoming_sms to wait for a reply. To send a ' +
   'saved template, get its id and variable names from list_templates and pass template_id ' +
   'with a value for each variable in variables, in place of message.'
@@ -220,6 +223,13 @@ const sendSmsShape = {
     .describe(
       'Older option. The Android id of a SIM. It can change after a SIM swap, and a wrong ' +
         'value is silently ignored. Prefer sim_number. If both are given, only sim_number is used.',
+    ),
+  wait: z
+    .boolean()
+    .optional()
+    .describe(
+      'Default true: wait up to 10 seconds for the phone to send the message, and report ' +
+        'it. Pass false when you make many separate send_sms calls in a row.',
     ),
   scheduled_at: z
     .string()
@@ -402,6 +412,7 @@ function allToolDefinitions(opts: BuildOptions): TextbeeToolDefinition[] {
       sim_number?: number
       sim_subscription_id?: number
       scheduled_at?: string
+      wait?: boolean
     }
 
     const templateId = input.template_id?.trim() || undefined
@@ -495,7 +506,9 @@ function allToolDefinitions(opts: BuildOptions): TextbeeToolDefinition[] {
     }
 
     const lines: string[] = []
+    let nextStep: string | undefined
     if (typeof result.smsBatchId === 'string') {
+      const batchId = result.smsBatchId
       const recipientCount = Number(result.recipientCount ?? recipients.length)
       lines.push(
         `Accepted for delivery to ${recipientCount} recipient${
@@ -503,11 +516,17 @@ function allToolDefinitions(opts: BuildOptions): TextbeeToolDefinition[] {
         }.${input.scheduled_at ? ` Scheduled for ${input.scheduled_at}.` : ''}`,
       )
       lines.push(segmentNote)
-      lines.push(`sms_batch_id: ${result.smsBatchId}`)
-      lines.push(
-        `Check per-recipient delivery with get_message_status sms_batch_id="${result.smsBatchId}". ` +
-          'Status delivered rarely changes. failed and unknown can still change.',
-      )
+      lines.push(`sms_batch_id: ${batchId}`)
+      if (!input.scheduled_at && input.wait !== false) {
+        // A failed read never makes the accepted send look failed.
+        const snapshot = await waitForPhone(env, batchId, recipientCount)
+        if (snapshot) lines.push(...describeWait(snapshot, recipientCount))
+        else lines.push('The send status could not be read just now. The send itself was accepted.')
+      }
+      nextStep = input.scheduled_at
+        ? `After ${input.scheduled_at}, offer the user to check delivery with get_message_status sms_batch_id="${batchId}".`
+        : 'Delivery reports usually arrive within a minute. Offer the user to check with ' +
+          `get_message_status sms_batch_id="${batchId}".`
     } else if (
       typeof result.successCount === 'number' ||
       typeof result.failureCount === 'number'
@@ -543,6 +562,7 @@ function allToolDefinitions(opts: BuildOptions): TextbeeToolDefinition[] {
         : 'To wait for a reply, call wait_for_incoming_sms with from=[the recipient] and since=sent_at.',
     )
 
+    if (nextStep) lines.push(nextStep)
     const text = lines.join('\n')
     if (opts.sendDedupe && dedupeKey) {
       opts.sendDedupe.put(dedupeKey, text)

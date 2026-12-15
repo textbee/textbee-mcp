@@ -400,7 +400,7 @@ describe('send_sms sent_at', () => {
       jsonResponse(200, { data: { success: true, smsBatchId: 'b1', recipientCount: 1 } }),
     )
     const result = await tool('send_sms').handler(
-      { message: 'hi', recipients: ['+15550100123'] },
+      { message: 'hi', recipients: ['+15550100123'], wait: false },
       {},
     )
     const out = text(result)
@@ -419,7 +419,7 @@ describe('send_sms sent_at', () => {
       }),
     )
     const out = text(
-      await tool('send_sms').handler({ message: 'hi', recipients: ['+15550100123'] }, {}),
+      await tool('send_sms').handler({ message: 'hi', recipients: ['+15550100123'], wait: false }, {}),
     )
     expect(out).toContain('sent_at: 2026-12-07T10:13:28Z')
   })
@@ -433,7 +433,7 @@ describe('send_sms sent_at', () => {
       }),
     )
     const out = text(
-      await tool('send_sms').handler({ message: 'hi', recipients: ['+15550100123'] }, {}),
+      await tool('send_sms').handler({ message: 'hi', recipients: ['+15550100123'], wait: false }, {}),
     )
     expect(out).toContain('sent_at: 2026-12-07T10:13:58Z')
   })
@@ -455,7 +455,7 @@ describe('send_sms sent_at', () => {
   it('prints sent_at on the immediate branch too', async () => {
     fetchMock.mockImplementation(async () => jsonResponse(200, { data: { successCount: 1, failureCount: 0 } }))
     const result = await tool('send_sms').handler(
-      { message: 'hi', recipients: ['+15550100123'] },
+      { message: 'hi', recipients: ['+15550100123'], wait: false },
       {},
     )
     expect(text(result)).toMatch(/sent_at: \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z/)
@@ -1555,7 +1555,7 @@ describe('send_sms with a template', () => {
   it('treats the same template and values as a duplicate, and other values as new', async () => {
     fetchMock.mockImplementation(async () => queued())
     const def = tool('send_sms', { sendDedupe: createMemorySendDedupe() })
-    const input = { recipients: ['+15550100123'], template_id: 'tpl-1', variables: { a: '1', b: '2' } }
+    const input = { recipients: ['+15550100123'], template_id: 'tpl-1', variables: { a: '1', b: '2' }, wait: false }
 
     await def.handler(input, {})
     const again = await def.handler({ ...input, variables: { b: '2', a: '1' } }, {})
