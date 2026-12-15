@@ -1109,7 +1109,7 @@ describe('requestHeaders', () => {
   }
 
   it('reaches every request path', async () => {
-    fetchMock.mockImplementation(async (url: URL) => {
+    fetchMock.mockImplementation(async (url: URL, init?: RequestInit) => {
       const path = new URL(String(url)).pathname
       if (path.endsWith('/send-sms')) {
         return jsonResponse(200, { data: { successCount: 1, failureCount: 0 } })
@@ -1118,6 +1118,22 @@ describe('requestHeaders', () => {
       if (path.endsWith('/webhooks')) return jsonResponse(200, { data: [] })
       if (path.includes('/webhooks/')) return jsonResponse(200, { data: { _id: 'w1' } })
       if (path.endsWith('/devices')) return jsonResponse(200, { data: [] })
+      if (path.endsWith('/conversations')) return jsonResponse(200, { data: [], nextCursor: null, hasMore: false })
+      if (path.endsWith('/unread-count')) return jsonResponse(200, { data: { count: 0 } })
+      if (path.endsWith('/conversations/read')) return new Response(null, { status: 204 })
+      if (path.endsWith('/bulk-jobs') && init?.method === 'POST') {
+        return jsonResponse(201, { id: 'j1', status: 'draft' })
+      }
+      if (path.endsWith('/bulk-jobs')) {
+        return jsonResponse(200, { data: [], meta: { page: 1, limit: 10, total: 0, totalPages: 0 } })
+      }
+      if (path.endsWith('/rows')) return jsonResponse(200, { accepted: 1, duplicates: 0, invalid: [], totalRows: 1 })
+      if (path.endsWith('/start')) return jsonResponse(202, { id: 'j1', status: 'queued', smsBatchId: 'b1' })
+      if (path.includes('/bulk-jobs/')) return jsonResponse(200, { data: { id: 'j1', status: 'draft', validRows: 1 } })
+      if (path.endsWith('/stats')) return jsonResponse(200, { data: { totalSentSMSCount: 1 } })
+      if (path.endsWith('/notifications')) {
+        return jsonResponse(200, { data: { data: [], meta: { page: 1, limit: 10, total: 0, totalPages: 0 } } })
+      }
       return page([{ ...received('m1', '+15550100123', 'hi', '2026-12-07T10:14:01.000Z'), contactNumber: '+15550100123' }])
     })
     const defs = buildToolDefinitions(buildOptions({ requestHeaders: headers }))
@@ -1139,6 +1155,18 @@ describe('requestHeaders', () => {
       ['update_template', { template_id: 't1', name: 'Order done' }],
       ['delete_template', { template_id: 't1' }],
       ['get_conversation', { number: '+15550100123' }],
+      ['list_conversations', {}],
+      ['count_unread_conversations', undefined],
+      ['mark_conversation_read', { contact: '+15550100123' }],
+      ['create_bulk_job', { message: 'Hi', recipients: [{ phone: '+15550100123' }] }],
+      ['start_bulk_job', { job_id: 'j1', recipient_count: 1 }],
+      ['list_bulk_jobs', {}],
+      ['get_bulk_job', { job_id: 'j1' }],
+      ['pause_bulk_job', { job_id: 'j1' }],
+      ['resume_bulk_job', { job_id: 'j1' }],
+      ['cancel_bulk_job', { job_id: 'j1' }],
+      ['get_account_stats', undefined],
+      ['list_webhook_deliveries', {}],
     ]
     expect(calls.map(([name]) => name).sort()).toEqual(defs.map((d) => d.name).sort())
     for (const [name, input] of calls) {

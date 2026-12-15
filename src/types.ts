@@ -74,6 +74,13 @@ export interface BuildOptions {
    * headers cannot be overridden. Omit for stdio.
    */
   requestHeaders?: Record<string, string> | undefined
+  /**
+   * Set by a host whose API keys belong to connected apps, such as the hosted
+   * remote server. Such keys cannot create, start or resume bulk jobs or read
+   * webhook deliveries, so those tools are left out and no tool text names
+   * them. See CONNECTED_APP_EXCLUDED_TOOLS. Omit for stdio.
+   */
+  connectedApp?: boolean | undefined
 }
 
 export interface ToolAnnotations {

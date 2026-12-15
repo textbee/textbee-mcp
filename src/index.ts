@@ -2,6 +2,7 @@
 // reads process.env, or patches globals.
 
 export {
+  CONNECTED_APP_EXCLUDED_TOOLS,
   buildToolDefinitions,
   createTextbeeMcpServer,
   registerTextbeeTools,

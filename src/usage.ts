@@ -6,7 +6,7 @@ import type { ToolResult } from './types.js'
 
 export const GET_PLAN_AND_USAGE_DESCRIPTION =
   "Show the account's plan, message limits, what is used and left today and this period, " +
-  'devices and webhooks in use, and the renewal date.'
+  'devices, webhooks and templates in use, and the renewal date.'
 
 export async function getPlanAndUsage(env: CallEnv): Promise<ToolResult> {
   let usage: Usage
@@ -92,7 +92,12 @@ export function formatUsage(usage: Usage): string {
 
   const devices = ofLimit(usage.devices)
   const webhooks = ofLimit(usage.webhooks)
-  const inUse = [devices && `Devices: ${devices}.`, webhooks && `Webhooks: ${webhooks}.`].filter(Boolean)
+  const templates = ofLimit(usage.templates)
+  const inUse = [
+    devices && `Devices: ${devices}.`,
+    webhooks && `Webhooks: ${webhooks}.`,
+    templates && `Templates: ${templates}.`,
+  ].filter(Boolean)
   if (inUse.length) lines.push(inUse.join(' '))
 
   if (usage.paymentHold === true) {
@@ -101,4 +106,20 @@ export function formatUsage(usage: Usage): string {
     )
   }
   return lines.join('\n')
+}
+
+export const GET_ACCOUNT_STATS_DESCRIPTION =
+  'Show the totals of the whole textbee account: messages sent and received since it was ' +
+  'made, devices, and API keys. For limits and what is left this period, use get_plan_and_usage.'
+
+export async function getAccountStats(env: CallEnv): Promise<ToolResult> {
+  const stats = await env.api.getStats(env.signal)
+  const n = (value: number | undefined) => (typeof value === 'number' ? count(value) : 'unknown')
+  return textResult(
+    [
+      `Messages sent: ${n(stats.totalSentSMSCount)}.`,
+      `Messages received: ${n(stats.totalReceivedSMSCount)}.`,
+      `Devices: ${n(stats.totalDeviceCount)}. API keys: ${n(stats.totalApiKeyCount)}.`,
+    ].join('\n'),
+  )
 }

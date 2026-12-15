@@ -10,6 +10,34 @@ import {
   getConversation,
   getConversationShape,
 } from './conversation.js'
+import {
+  CANCEL_BULK_JOB_DESCRIPTION,
+  CREATE_BULK_JOB_DESCRIPTION,
+  GET_BULK_JOB_DESCRIPTION,
+  LIST_BULK_JOBS_DESCRIPTION,
+  PAUSE_BULK_JOB_DESCRIPTION,
+  RESUME_BULK_JOB_DESCRIPTION,
+  START_BULK_JOB_DESCRIPTION,
+  bulkJobAction,
+  bulkJobIdShape,
+  createBulkJob,
+  createBulkJobShape,
+  getBulkJob,
+  listBulkJobs,
+  listBulkJobsShape,
+  startBulkJob,
+  startBulkJobShape,
+} from './bulk-jobs.js'
+import {
+  COUNT_UNREAD_CONVERSATIONS_DESCRIPTION,
+  LIST_CONVERSATIONS_DESCRIPTION,
+  MARK_CONVERSATION_READ_DESCRIPTION,
+  countUnreadConversations,
+  listConversations,
+  listConversationsShape,
+  markConversationRead,
+  markConversationReadShape,
+} from './conversations.js'
 import { sendDedupeKey } from './dedupe.js'
 import { OPTIONAL_TRUNK_ZERO } from './number-match.js'
 import { errorResult } from './errors.js'
@@ -33,7 +61,12 @@ import {
   updateTemplate,
   updateTemplateShape,
 } from './templates.js'
-import { GET_PLAN_AND_USAGE_DESCRIPTION, getPlanAndUsage } from './usage.js'
+import {
+  GET_ACCOUNT_STATS_DESCRIPTION,
+  GET_PLAN_AND_USAGE_DESCRIPTION,
+  getAccountStats,
+  getPlanAndUsage,
+} from './usage.js'
 import {
   WAIT_FOR_INCOMING_SMS_DESCRIPTION,
   waitForIncomingSms,
@@ -42,9 +75,12 @@ import {
 import {
   CREATE_WEBHOOK_DESCRIPTION,
   LIST_WEBHOOKS_DESCRIPTION,
+  LIST_WEBHOOK_DELIVERIES_DESCRIPTION,
   UPDATE_WEBHOOK_DESCRIPTION,
   createWebhook,
   createWebhookShape,
+  listWebhookDeliveries,
+  listWebhookDeliveriesShape,
   listWebhooks,
   updateWebhook,
   updateWebhookShape,
@@ -313,8 +349,26 @@ function checkRequestHeaders(headers: Record<string, string> | undefined): Recor
   return out
 }
 
+/**
+ * Tools a connected app's API key cannot call. With `connectedApp` set,
+ * buildToolDefinitions leaves them out.
+ */
+export const CONNECTED_APP_EXCLUDED_TOOLS: readonly string[] = [
+  'create_bulk_job',
+  'start_bulk_job',
+  'resume_bulk_job',
+  'list_webhook_deliveries',
+]
+
 export function buildToolDefinitions(opts: BuildOptions): TextbeeToolDefinition[] {
+  const tools = allToolDefinitions(opts)
+  if (!opts.connectedApp) return tools
+  return tools.filter((t) => !CONNECTED_APP_EXCLUDED_TOOLS.includes(t.name))
+}
+
+function allToolDefinitions(opts: BuildOptions): TextbeeToolDefinition[] {
   const logger = opts.logger ?? stderrLogger
+  const bulkAbilities = { canStart: opts.connectedApp !== true }
   const requestHeaders = checkRequestHeaders(opts.requestHeaders)
 
   const withClient = (
@@ -679,6 +733,132 @@ export function buildToolDefinitions(opts: BuildOptions): TextbeeToolDefinition[
       inputSchema: getConversationShape,
       annotations: { readOnlyHint: true, openWorldHint: true },
       handler: withClient(getConversation),
+    },
+    {
+      name: 'list_conversations',
+      title: 'List conversations',
+      description: LIST_CONVERSATIONS_DESCRIPTION,
+      inputSchema: listConversationsShape,
+      annotations: { readOnlyHint: true, openWorldHint: true },
+      handler: withClient(listConversations),
+    },
+    {
+      name: 'count_unread_conversations',
+      title: 'Count unread conversations',
+      description: COUNT_UNREAD_CONVERSATIONS_DESCRIPTION,
+      inputSchema: undefined,
+      annotations: { readOnlyHint: true, openWorldHint: true },
+      handler: withClient((env) => countUnreadConversations(env)),
+    },
+    {
+      name: 'mark_conversation_read',
+      title: 'Mark conversation read',
+      description: MARK_CONVERSATION_READ_DESCRIPTION,
+      inputSchema: markConversationReadShape,
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: true,
+      },
+      handler: withClient(markConversationRead),
+    },
+    {
+      name: 'create_bulk_job',
+      title: 'Create bulk job',
+      description: CREATE_BULK_JOB_DESCRIPTION,
+      inputSchema: createBulkJobShape,
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: false,
+        openWorldHint: true,
+      },
+      handler: withClient(createBulkJob),
+    },
+    {
+      name: 'start_bulk_job',
+      title: 'Start bulk job',
+      description: START_BULK_JOB_DESCRIPTION,
+      inputSchema: startBulkJobShape,
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: false,
+        openWorldHint: true,
+      },
+      handler: withClient(startBulkJob),
+    },
+    {
+      name: 'list_bulk_jobs',
+      title: 'List bulk jobs',
+      description: LIST_BULK_JOBS_DESCRIPTION,
+      inputSchema: listBulkJobsShape,
+      annotations: { readOnlyHint: true, openWorldHint: true },
+      handler: withClient(listBulkJobs),
+    },
+    {
+      name: 'get_bulk_job',
+      title: 'Get bulk job',
+      description: GET_BULK_JOB_DESCRIPTION,
+      inputSchema: bulkJobIdShape,
+      annotations: { readOnlyHint: true, openWorldHint: true },
+      handler: withClient((env, input) => getBulkJob(env, input, bulkAbilities)),
+    },
+    {
+      name: 'pause_bulk_job',
+      title: 'Pause bulk job',
+      description: PAUSE_BULK_JOB_DESCRIPTION,
+      inputSchema: bulkJobIdShape,
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: true,
+      },
+      handler: withClient((env, input) => bulkJobAction(env, input, 'pause', bulkAbilities)),
+    },
+    {
+      name: 'resume_bulk_job',
+      title: 'Resume bulk job',
+      description: RESUME_BULK_JOB_DESCRIPTION,
+      inputSchema: bulkJobIdShape,
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: false,
+        openWorldHint: true,
+      },
+      handler: withClient((env, input) => bulkJobAction(env, input, 'resume', bulkAbilities)),
+    },
+    {
+      name: 'cancel_bulk_job',
+      title: 'Cancel bulk job',
+      description: CANCEL_BULK_JOB_DESCRIPTION,
+      inputSchema: bulkJobIdShape,
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: true,
+        idempotentHint: false,
+        openWorldHint: true,
+      },
+      handler: withClient((env, input) => bulkJobAction(env, input, 'cancel', bulkAbilities)),
+    },
+    {
+      name: 'get_account_stats',
+      title: 'Get account stats',
+      description: GET_ACCOUNT_STATS_DESCRIPTION,
+      inputSchema: undefined,
+      annotations: { readOnlyHint: true, openWorldHint: true },
+      handler: withClient((env) => getAccountStats(env)),
+    },
+    {
+      name: 'list_webhook_deliveries',
+      title: 'List webhook deliveries',
+      description: LIST_WEBHOOK_DELIVERIES_DESCRIPTION,
+      inputSchema: listWebhookDeliveriesShape,
+      annotations: { readOnlyHint: true, openWorldHint: true },
+      handler: withClient(listWebhookDeliveries),
     },
   ]
 }

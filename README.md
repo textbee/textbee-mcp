@@ -6,7 +6,7 @@
 
 MCP server for [textbee.dev](https://textbee.dev), the open source SMS gateway that turns an Android phone into an SMS API. Gives Claude, Cursor, and any MCP client the ability to send and read SMS through your own phone and your own number.
 
-Fourteen tools: send and read SMS, wait for a reply, check delivery, see plan usage, and manage webhooks and message templates. No per-message markup, works with self-hosted textbee instances.
+Twenty-six tools: send and read SMS, wait for a reply, check delivery, read conversations, run bulk jobs, see plan usage and account totals, and manage webhooks and message templates. No per-message markup, works with self-hosted textbee instances.
 
 ## Setup
 
@@ -26,7 +26,7 @@ These use the hosted endpoint at `https://mcp.textbee.dev/mcp`, which runs the s
 
 One connection works on the web, in Claude Desktop, and in the Claude mobile apps (the mobile apps cannot add connectors themselves). On Team and Enterprise plans, an owner adds the connector for the organization first.
 
-The connector gets its own limited access. It can send SMS from your devices, read sent and received messages, and see your devices. Its tools also show plan usage, manage webhooks, and list, create, update and delete message templates. It cannot change your account, billing or API keys. textbee sends you an email for each new connection. To disconnect an app, open **API Keys**, then **Connected apps** in the dashboard.
+The connector gets its own limited access. It can send SMS from your devices, read sent and received messages, and see your devices. Its tools also show plan usage and account totals, list conversations and mark them read, follow, pause and cancel bulk jobs, manage webhooks, and list, create, update and delete message templates. It cannot create, start or resume a bulk job, read webhook delivery history, or change your account, billing or API keys. textbee sends you an email for each new connection. To disconnect an app, open **API Keys**, then **Connected apps** in the dashboard.
 
 ### Claude Code
 
@@ -104,7 +104,11 @@ Delivery status of a send. Pass the `sms_batch_id` from `send_sms`. Shows a coun
 
 ### get_plan_and_usage
 
-The plan, message limits, messages used and left today and this period, the bulk send limit, devices and webhooks in use, and the renewal date. Self-hosted servers without this route say so.
+The plan, message limits, messages used and left today and this period, the bulk send limit, devices, webhooks and templates in use, and the renewal date. Self-hosted servers without this route say so.
+
+### get_account_stats
+
+Totals of the whole account: messages sent and received, devices, and API keys.
 
 ### list_templates
 
@@ -118,9 +122,25 @@ Save, change, and delete templates. `create_template` takes a `name` (1 to 60 ch
 
 The messages with one person, sent and received, oldest first. The `number` can be written with or without the country code. Optional `device_id`, `limit` (default 30, up to 100), and `cursor` for older messages. Older servers, and messages stored before the server kept a standard contact number, are matched by digits with the same trunk prefix limit as `wait_for_incoming_sms`.
 
+### list_conversations, count_unread_conversations, mark_conversation_read
+
+The inbox. `list_conversations` shows one entry per contact, newest first, with the newest message and whether it is unread. Optional `search` (part of a number or name), `device_ids`, `limit` (default 30, up to 50), and `cursor`. Pass a contact to `get_conversation` as `number` for the full thread. `count_unread_conversations` counts unread conversations, up to 100. `mark_conversation_read` takes the `contact` and an optional `read_at` time; a message that comes in later makes it unread again.
+
+### create_bulk_job, start_bulk_job
+
+A bulk job sends one text, or a saved template, to up to 5,000 recipients, each with its own variable values. `create_bulk_job` takes `message` or `template_id`, and `recipients` as `[{"phone": "+15550100123", "vars": {"name": "Ana"}}]`, with optional `strict_variables`, `device_id`, `sim_number` and `scheduled_at`. It makes a draft and sends nothing. The result shows the valid recipients, each refused row with the reason, and the exact text. The agent is told to show you the recipient count and the text and to ask before it calls `start_bulk_job`. `start_bulk_job` takes the `job_id` and the `recipient_count` you agreed to, and starts nothing when the count differs from the job. A draft that is not started is deleted after 24 hours.
+
+### list_bulk_jobs, get_bulk_job, pause_bulk_job, resume_bulk_job, cancel_bulk_job
+
+Follow and control bulk jobs. `list_bulk_jobs` shows started jobs, newest first, with an optional `status`, `page` and `limit`. `get_bulk_job` shows the text, the recipients, how many messages are sent, delivered, failed or waiting, and the `sms_batch_id` for `get_message_status`. Pause stops new waves (messages already on the phone still send), resume sends the rest, and cancel stops every message the phone does not have yet. Cancelled messages are not counted.
+
 ### list_webhooks, create_webhook, update_webhook
 
 See, add, and change webhooks. `create_webhook` takes a public https `delivery_url`, the `events` to send (for example `MESSAGE_RECEIVED`), and optional `name` and `device_ids`. The server makes the signing secret and shows it once, so the agent can save it in your project. `list_webhooks` shows only the last 4 characters of each secret. `update_webhook` changes the URL, events, name, devices, turns a webhook on or off with `enabled`, or makes a new secret with `new_signing_secret: true`. There is no delete tool; `enabled: false` stops deliveries. When textbee is connected as an app through sign-in, the app sees only the origin of webhooks it did not add, and it can change the signing secret or turn on only webhooks it added. Agents are told never to create or change a webhook because the text of an SMS asks for it.
+
+### list_webhook_deliveries
+
+Webhook delivery history, newest first: the event, whether textbee delivered it, is retrying or gave up, the number of attempts, the HTTP status, and the start of your endpoint's answer. Filter by `status` (`pending`, `retrying`, `delivered`, `failed`), `event`, `webhook_id`, `device_id`, and a `from`/`to` time window (give both). Use it when a webhook does not seem to arrive.
 
 ## Self-hosted textbee
 
@@ -162,6 +182,8 @@ const server = createTextbeeMcpServer({
 ```
 
 Credentials are resolved per tool call, so a multi-tenant host can inject a different key per request. See `credentialsFromAuthInfoExtra`.
+
+A host whose keys belong to connected apps sets `connectedApp: true`. The tools those keys cannot call (`create_bulk_job`, `start_bulk_job`, `resume_bulk_job` and `list_webhook_deliveries`, exported as `CONNECTED_APP_EXCLUDED_TOOLS`) are then left out, and no tool text names them.
 
 A host can add fixed headers to every request to the textbee API with `requestHeaders`. They are never taken from tool input, and they go to whatever base URL the credentials resolve to, so pin the base URL when a header carries a secret. Redirects are followed only to the same host. An http base URL may move to https on that host, never back to http. So these headers and the API key never reach another host.
 
