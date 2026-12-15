@@ -49,7 +49,14 @@ function formatTemplate(t: MessageTemplate): string {
   return lines.join('\n')
 }
 
-export function formatTemplates(list: TemplateList, search: string | undefined): string {
+/** The arguments for another page of the same list: the search and limit stay. */
+function pageArguments(page: number, search: string | undefined, limit: number): string {
+  return [search ? `search=${JSON.stringify(search)}` : '', `page=${page}`, `limit=${limit}`]
+    .filter(Boolean)
+    .join(' ')
+}
+
+export function formatTemplates(list: TemplateList, search: string | undefined, limit: number): string {
   const { data, meta } = list
   const page = meta?.page ?? 1
   const totalPages = meta?.totalPages ?? 1
@@ -58,7 +65,10 @@ export function formatTemplates(list: TemplateList, search: string | undefined):
 
   if (data.length === 0) {
     if (total > 0) {
-      return `Page ${page} is past the last page (${totalPages}). Call list_templates with page=1.`
+      return (
+        `Page ${page} is past the last page (${totalPages}). Call list_templates with ` +
+        `${pageArguments(1, search, limit)}.`
+      )
     }
     return search
       ? `No templates${matching}. Call list_templates without search to see them all.`
@@ -72,7 +82,7 @@ export function formatTemplates(list: TemplateList, search: string | undefined):
     ...data.map(formatTemplate),
   ]
   if (page < totalPages) {
-    lines.push('', `More templates: call list_templates with page=${page + 1}.`)
+    lines.push('', `More templates: call list_templates with ${pageArguments(page + 1, search, limit)}.`)
   }
   return lines.join('\n')
 }
@@ -83,9 +93,10 @@ export async function listTemplates(env: CallEnv, rawInput: unknown): Promise<To
   if (input.search !== undefined && !search) {
     return inputError('search is empty. Give part of a template name, or leave search out.')
   }
+  const limit = input.limit ?? DEFAULT_LIMIT
   const list = await env.api.listTemplates(
-    { page: input.page ?? 1, limit: input.limit ?? DEFAULT_LIMIT, ...(search ? { search } : {}) },
+    { page: input.page ?? 1, limit, ...(search ? { search } : {}) },
     env.signal,
   )
-  return textResult(formatTemplates(list, search))
+  return textResult(formatTemplates(list, search, limit))
 }

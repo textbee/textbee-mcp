@@ -1580,7 +1580,7 @@ describe('list_templates', () => {
 
     expect(Object.fromEntries(call(0).url.searchParams)).toEqual({ page: '2', limit: '1', search: 'order' })
     expect(out).toContain('3 templates matching "order" on this textbee account. Page 2 of 3.')
-    expect(out).toContain('More templates: call list_templates with page=3.')
+    expect(out).toContain('More templates: call list_templates with search="order" page=3 limit=1.')
   })
 
   it('says when there are no templates, and when a search matches none', async () => {
@@ -1594,11 +1594,11 @@ describe('list_templates', () => {
   })
 
   it('says when the page is past the last one', async () => {
-    fetchMock.mockResolvedValue(
+    fetchMock.mockImplementation(async () =>
       jsonResponse(200, { data: [], meta: { page: 5, limit: 25, total: 3, totalPages: 1 } }),
     )
-    expect(text(await tool('list_templates').handler({ page: 5 }, {}))).toContain(
-      'Page 5 is past the last page (1).',
+    expect(text(await tool('list_templates').handler({ page: 5, search: 'a' }, {}))).toContain(
+      'Page 5 is past the last page (1). Call list_templates with search="a" page=1 limit=25.',
     )
   })
 
