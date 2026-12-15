@@ -6,7 +6,7 @@
 
 MCP server for [textbee.dev](https://textbee.dev), the open source SMS gateway that turns an Android phone into an SMS API. Gives Claude, Cursor, and any MCP client the ability to send and read SMS through your own phone and your own number.
 
-Ten tools: send and read SMS, wait for a reply, check delivery, see plan usage, and manage webhooks. No per-message markup, works with self-hosted textbee instances.
+Fourteen tools: send and read SMS, wait for a reply, check delivery, see plan usage, and manage webhooks and message templates. No per-message markup, works with self-hosted textbee instances.
 
 ## Setup
 
@@ -26,7 +26,7 @@ These use the hosted endpoint at `https://mcp.textbee.dev/mcp`, which runs the s
 
 One connection works on the web, in Claude Desktop, and in the Claude mobile apps (the mobile apps cannot add connectors themselves). On Team and Enterprise plans, an owner adds the connector for the organization first.
 
-The connector gets its own limited access. It can send SMS from your devices, read sent and received messages, and see your devices. Its tools also show plan usage and manage webhooks. It cannot change your account, billing or API keys. textbee sends you an email for each new connection. To disconnect an app, open **API Keys**, then **Connected apps** in the dashboard.
+The connector gets its own limited access. It can send SMS from your devices, read sent and received messages, and see your devices. Its tools also show plan usage, manage webhooks, and list, create, update and delete message templates. It cannot change your account, billing or API keys. textbee sends you an email for each new connection. To disconnect an app, open **API Keys**, then **Connected apps** in the dashboard.
 
 ### Claude Code
 
