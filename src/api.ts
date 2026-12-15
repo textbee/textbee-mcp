@@ -257,6 +257,22 @@ export class TextbeeApi {
     return { data, meta }
   }
 
+  async createTemplate(body: { name: string; body: string }): Promise<MessageTemplate> {
+    const payload = await this.request<unknown>('POST', '/gateway/templates', { body })
+    return templateData(payload, 'POST /gateway/templates')
+  }
+
+  async updateTemplate(id: string, body: { name?: string; body?: string }): Promise<MessageTemplate> {
+    const payload = await this.request<unknown>('PATCH', `/gateway/templates/${encodeURIComponent(id)}`, {
+      body,
+    })
+    return templateData(payload, 'PATCH /gateway/templates/:id')
+  }
+
+  async deleteTemplate(id: string): Promise<void> {
+    await this.request<unknown>('DELETE', `/gateway/templates/${encodeURIComponent(id)}`)
+  }
+
   async getUsage(signal?: AbortSignal): Promise<Usage> {
     const payload = await this.request<Usage | { data: Usage }>('GET', '/billing/usage', { signal })
     const usage: unknown = unwrapData(payload)
@@ -370,6 +386,14 @@ export class TextbeeApi {
 
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308])
 const MAX_REDIRECTS = 3
+
+function templateData(payload: unknown, route: string): MessageTemplate {
+  const template: unknown = unwrapData(payload)
+  if (!isPlainObject(template) || typeof template.id !== 'string') {
+    throw new UnexpectedResponseError(`${route} did not return the template.`)
+  }
+  return template as unknown as MessageTemplate
+}
 
 function unwrapData<T>(payload: T | { data: T }): T {
   if (payload && typeof payload === 'object' && 'data' in payload) {

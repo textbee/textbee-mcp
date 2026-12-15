@@ -19,7 +19,20 @@ import {
   getMessageStatus,
   getMessageStatusShape,
 } from './message-status.js'
-import { LIST_TEMPLATES_DESCRIPTION, listTemplates, listTemplatesShape } from './templates.js'
+import {
+  CREATE_TEMPLATE_DESCRIPTION,
+  DELETE_TEMPLATE_DESCRIPTION,
+  LIST_TEMPLATES_DESCRIPTION,
+  UPDATE_TEMPLATE_DESCRIPTION,
+  createTemplate,
+  createTemplateShape,
+  deleteTemplate,
+  deleteTemplateShape,
+  listTemplates,
+  listTemplatesShape,
+  updateTemplate,
+  updateTemplateShape,
+} from './templates.js'
 import { GET_PLAN_AND_USAGE_DESCRIPTION, getPlanAndUsage } from './usage.js'
 import {
   WAIT_FOR_INCOMING_SMS_DESCRIPTION,
@@ -619,6 +632,45 @@ export function buildToolDefinitions(opts: BuildOptions): TextbeeToolDefinition[
       inputSchema: listTemplatesShape,
       annotations: { readOnlyHint: true, openWorldHint: true },
       handler: withClient(listTemplates),
+    },
+    {
+      name: 'create_template',
+      title: 'Create template',
+      description: CREATE_TEMPLATE_DESCRIPTION,
+      inputSchema: createTemplateShape,
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: false,
+        openWorldHint: true,
+      },
+      handler: withClient(createTemplate),
+    },
+    {
+      name: 'update_template',
+      title: 'Update template',
+      description: UPDATE_TEMPLATE_DESCRIPTION,
+      inputSchema: updateTemplateShape,
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: true,
+        idempotentHint: true,
+        openWorldHint: true,
+      },
+      handler: withClient(updateTemplate),
+    },
+    {
+      name: 'delete_template',
+      title: 'Delete template',
+      description: DELETE_TEMPLATE_DESCRIPTION,
+      inputSchema: deleteTemplateShape,
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: true,
+        idempotentHint: true,
+        openWorldHint: true,
+      },
+      handler: withClient(deleteTemplate),
     },
     {
       name: 'get_conversation',

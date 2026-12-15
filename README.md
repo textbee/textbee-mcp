@@ -110,6 +110,10 @@ The plan, message limits, messages used and left today and this period, the bulk
 
 The saved message templates on the account, last used first: id, name, variable names, text, and how often each was used. Optional `search` (part of the name), `page`, and `limit` (default 25, up to 100). The result says when there is a next page. Reads only. Pass an id to `send_sms` as `template_id`.
 
+### create_template, update_template, delete_template
+
+Save, change, and delete templates. `create_template` takes a `name` (1 to 60 characters, unique on the account) and a `body` (1 to 1600 characters). In the body, `{{ name }}` is a variable, and `{{ name | there }}` uses `there` when the value is empty. `update_template` takes the `template_id` and a new `name`, `body`, or both. `delete_template` takes the `template_id` and cannot be undone. Your plan sets how many templates the account can hold. At the limit, `create_template` saves nothing, and the result says so. Agents are told to change templates only when you ask.
+
 ### get_conversation
 
 The messages with one person, sent and received, oldest first. The `number` can be written with or without the country code. Optional `device_id`, `limit` (default 30, up to 100), and `cursor` for older messages. Older servers, and messages stored before the server kept a standard contact number, are matched by digits with the same trunk prefix limit as `wait_for_incoming_sms`.

@@ -1135,6 +1135,9 @@ describe('requestHeaders', () => {
       ['create_webhook', { delivery_url: 'https://example.com/h', events: ['MESSAGE_RECEIVED'] }],
       ['update_webhook', { webhook_id: 'w1', enabled: true }],
       ['list_templates', {}],
+      ['create_template', { name: 'Order ready', body: 'Hi {{ name }}' }],
+      ['update_template', { template_id: 't1', name: 'Order done' }],
+      ['delete_template', { template_id: 't1' }],
       ['get_conversation', { number: '+15550100123' }],
     ]
     expect(calls.map(([name]) => name).sort()).toEqual(defs.map((d) => d.name).sort())
@@ -1612,3 +1615,149 @@ describe('list_templates', () => {
     expect(tool('list_templates').annotations.readOnlyHint).toBe(true)
   })
 })
+
+describe('create_template, update_template and delete_template', () => {
+  const saved = (extra = {}) => ({
+    id: 't1',
+    name: 'Order ready',
+    body: 'Hi {{ name | there }}, order {{ order_id }} is ready',
+    variables: ['name', 'order_id'],
+    lastUsedAt: null,
+    useCount: 0,
+    ...extra,
+  })
+
+  it('creates a template with the trimmed name and the body as given', async () => {
+    fetchMock.mockResolvedValue(jsonResponse(201, { data: saved() }))
+    const result = await tool('create_template').handler(
+      { name: '  Order ready ', body: 'Hi {{ name | there }}, order {{ order_id }} is ready' },
+      {},
+    )
+
+    expect(call(0).url.pathname).toBe('/api/v1/gateway/templates')
+    expect(call(0).init.method).toBe('POST')
+    expect(JSON.parse(String(call(0).init.body))).toEqual({
+      name: 'Order ready',
+      body: 'Hi {{ name | there }}, order {{ order_id }} is ready',
+    })
+    const out = text(result)
+    expect(result.isError).toBeUndefined()
+    expect(out).toContain('Template created.')
+    expect(out).toContain('- t1  Order ready')
+    expect(out).toContain('Send it with send_sms: template_id=t1 and variables for name, order_id.')
+  })
+
+  it('says how to send a template without variables', async () => {
+    fetchMock.mockResolvedValue(jsonResponse(201, { data: saved({ body: 'Thanks!', variables: [] }) }))
+    const out = text(await tool('create_template').handler({ name: 'Thanks', body: 'Thanks!' }, {}))
+    expect(out).toContain('Send it with send_sms: template_id=t1. It has no variables.')
+  })
+
+  it('stops at the plan template limit and tells the agent not to retry', async () => {
+    const message =
+      'Your plan allows up to 1 template and you have 1. Delete one, upgrade your plan, or contact support@textbee.dev for a higher limit.'
+    fetchMock.mockResolvedValue(
+      jsonResponse(400, { message, hasReachedLimit: true, templateLimit: 1, templateCount: 1 }),
+    )
+    const result = await tool('create_template').handler({ name: 'Second', body: 'Hi' }, {})
+
+    expect(result.isError).toBe(true)
+    const out = text(result)
+    expect(out).toContain('Not saved: the account is at its template limit.')
+    expect(out).toContain(message)
+    expect(out).toContain('Do not retry.')
+    expect(out).toContain('https://textbee.dev/#pricing')
+  })
+
+  it('names the taken name on a 409', async () => {
+    fetchMock.mockResolvedValue(jsonResponse(409, { message: 'A template with this name already exists' }))
+    const result = await tool('create_template').handler({ name: 'Order ready', body: 'Hi' }, {})
+    expect(result.isError).toBe(true)
+    expect(text(result)).toContain('a template named "Order ready" already exists')
+    expect(text(result)).toContain('update_template')
+  })
+
+  it('refuses a blank name or body before any request', async () => {
+    for (const input of [
+      { name: '   ', body: 'Hi' },
+      { name: 'Order', body: '   ' },
+    ]) {
+      const result = await tool('create_template').handler(input, {})
+      expect(result.isError).toBe(true)
+      expect(text(result)).toMatch(/^Not saved\. (name|body) is empty/)
+    }
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('updates only the fields given', async () => {
+    fetchMock.mockResolvedValue(jsonResponse(200, { data: saved({ name: 'Order done' }) }))
+    const result = await tool('update_template').handler({ template_id: 'tpl/1', name: ' Order done ' }, {})
+
+    expect(call(0).url.pathname).toBe('/api/v1/gateway/templates/tpl%2F1')
+    expect(call(0).init.method).toBe('PATCH')
+    expect(JSON.parse(String(call(0).init.body))).toEqual({ name: 'Order done' })
+    expect(text(result)).toContain('Template updated.')
+    expect(text(result)).toContain('- t1  Order done')
+  })
+
+  it('sends a new body as given', async () => {
+    fetchMock.mockResolvedValue(jsonResponse(200, { data: saved({ body: ' Hi {{ name }} ' }) }))
+    await tool('update_template').handler({ template_id: 't1', body: ' Hi {{ name }} ' }, {})
+    expect(JSON.parse(String(call(0).init.body))).toEqual({ body: ' Hi {{ name }} ' })
+  })
+
+  it('refuses an update with nothing to change, or a blank field, before any request', async () => {
+    const empty = await tool('update_template').handler({ template_id: 't1' }, {})
+    expect(text(empty)).toBe('Nothing to change. Give name, body or both.')
+    const blank = await tool('update_template').handler({ template_id: 't1', name: ' ' }, {})
+    expect(text(blank)).toContain('Not changed. name is empty')
+    const noId = await tool('update_template').handler({ template_id: ' ', name: 'x' }, {})
+    expect(text(noId)).toBe('Give the template_id from list_templates.')
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('says when the template id is unknown', async () => {
+    fetchMock.mockImplementation(async () => jsonResponse(404, { message: 'Template not found' }))
+    for (const [name, input] of [
+      ['update_template', { template_id: 'gone', body: 'Hi' }],
+      ['delete_template', { template_id: 'gone' }],
+    ] as const) {
+      const result = await tool(name).handler(input, {})
+      expect(result.isError, name).toBe(true)
+      expect(text(result), name).toContain('No template with id gone on this textbee account.')
+    }
+  })
+
+  it('deletes a template on 204', async () => {
+    fetchMock.mockResolvedValue(new Response(null, { status: 204 }))
+    const result = await tool('delete_template').handler({ template_id: 't1' }, {})
+
+    expect(call(0).url.pathname).toBe('/api/v1/gateway/templates/t1')
+    expect(call(0).init.method).toBe('DELETE')
+    expect(call(0).init.body).toBeUndefined()
+    expect(result.isError).toBeUndefined()
+    expect(text(result)).toBe('Template t1 deleted.')
+  })
+
+  it('reports a server error on a write as an error', async () => {
+    fetchMock.mockResolvedValue(jsonResponse(503, { message: 'Could not check your template limit. Please try again.' }))
+    const result = await tool('create_template').handler({ name: 'A', body: 'B' }, {})
+    expect(result.isError).toBe(true)
+    expect(text(result)).toContain('503')
+  })
+
+  it('marks the writes, with delete and update destructive', () => {
+    expect(tool('create_template').annotations).toMatchObject({ readOnlyHint: false, destructiveHint: false })
+    expect(tool('update_template').annotations).toMatchObject({ readOnlyHint: false, destructiveHint: true })
+    expect(tool('delete_template').annotations).toMatchObject({ readOnlyHint: false, destructiveHint: true })
+  })
+
+  it('tells the agent the variable syntax and the plan limit', () => {
+    const create = tool('create_template').description
+    expect(create).toContain('{{ name | there }}')
+    expect(create).toContain('Plans limit how many templates')
+    expect(tool('update_template').description).toContain('{{ name }}')
+    expect(tool('delete_template').description).toContain('cannot be undone')
+  })
+})
+
