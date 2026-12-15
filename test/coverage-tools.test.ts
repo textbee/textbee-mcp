@@ -200,11 +200,29 @@ describe('create_bulk_job', () => {
     expect(out).toContain('Nothing is sent yet.')
     expect(out).toContain('Text: Hi {{ name | there }}')
     expect(out).toContain('Valid recipients: 2.')
-    expect(out).toContain('row 3 (nope): Not a phone number')
+    expect(out).toContain('row 3: Not a phone number')
+    expect(out).not.toContain('nope')
     expect(out).toContain('tell the user: 2 recipients will get this text')
     expect(out).toContain('start_bulk_job job_id=job1 recipient_count=2')
     // Nothing is started by create.
     expect(fetchMock.mock.calls.some(([u]) => String(u).endsWith('/start'))).toBe(false)
+  })
+
+  it('asks for get_bulk_job before approval when the template text did not load', async () => {
+    respondInOrder(
+      [201, { id: 'job1', status: 'draft' }],
+      [200, { accepted: 1, duplicates: 0, invalid: [], totalRows: 1 }],
+      [503, { message: 'Service Unavailable' }],
+    )
+
+    const out = text(
+      await tool('create_bulk_job').handler({ template_id: 't1', recipients: [{ phone: '+15550100123' }] }, {}),
+    )
+
+    expect(out).toContain('job_id: job1')
+    expect(out).toContain('The template text could not be loaded')
+    expect(out).toContain('Call get_bulk_job job_id=job1 and show the user its text')
+    expect(out).not.toContain('start_bulk_job')
   })
 
   it('cancels the draft when no row is valid', async () => {
@@ -276,6 +294,7 @@ describe('start_bulk_job', () => {
 
     expect(result.isError).toBe(true)
     expect(text(result)).toContain('is running, and only a draft can start')
+    expect(text(result)).not.toContain('Hi {{ name')
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 })
@@ -306,6 +325,15 @@ describe('bulk job reads and actions', () => {
     expect(out).toContain('Bulk job job1: paused.')
     expect(out).toContain('Sent 1, delivered 0, failed 0, unknown 0, waiting 1, cancelled 0.')
     expect(out).toContain('resume_bulk_job job_id=job1')
+  })
+
+  it('describes the job id without create_bulk_job for a connected app', () => {
+    for (const name of ['get_bulk_job', 'pause_bulk_job', 'cancel_bulk_job']) {
+      const shape = tool(name, { connectedApp: true }).inputSchema as { job_id: { description?: string } }
+      expect(shape.job_id.description, name).toBe('The bulk job id from list_bulk_jobs.')
+      const full = tool(name).inputSchema as { job_id: { description?: string } }
+      expect(full.job_id.description, name).toContain('create_bulk_job')
+    }
   })
 
   it('names no left-out tool for a connected app', async () => {
@@ -556,6 +584,17 @@ describe('send_sms short wait for the phone', () => {
     const out = text(await pending)
 
     expect(out).toContain('The phone (Pixel 8) has not picked up the message yet. It may be offline or asleep.')
+    expect(out).toContain('get_message_status sms_batch_id="b1"')
+  })
+
+  it('does not wait for more than 100 recipients and says so', async () => {
+    answers(101, [row('+15550100123', 'pending')])
+    const recipients = Array.from({ length: 101 }, (_, i) => `+1555010${String(i).padStart(4, '0')}`)
+
+    const out = text(await tool('send_sms').handler({ message: 'hi', recipients }, {}))
+
+    expect(batchReads()).toBe(0)
+    expect(out).toContain('Not waiting for the phone: the status check covers at most 100 recipients.')
     expect(out).toContain('get_message_status sms_batch_id="b1"')
   })
 

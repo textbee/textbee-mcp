@@ -5,6 +5,8 @@ import type { CallEnv } from './call-env.js'
 export const SEND_WAIT_POLL_MS = 1_500
 /** The longest send_sms waits for the phone, in total. */
 export const SEND_WAIT_MAX_MS = 10_000
+/** One status read returns at most this many rows, so larger sends do not wait. */
+export const MAX_WAIT_RECIPIENTS = 100
 
 const WAITING = new Set(['pending', 'dispatched'])
 const SENT = new Set(['sent', 'delivered'])
@@ -59,7 +61,7 @@ export async function waitForPhone(
       }
       try {
         const list = await env.api.getMessages(
-          { smsBatchId: batchId, direction: 'sent', limit: 100 },
+          { smsBatchId: batchId, direction: 'sent', limit: MAX_WAIT_RECIPIENTS },
           stop.signal,
         )
         rows = list.data
@@ -67,7 +69,7 @@ export async function waitForPhone(
         if (stop.signal.aborted && !env.signal?.aborted) return { rows, timedOut: true }
         return undefined
       }
-      const settled = rows.length >= Math.min(recipientCount, 100) && !rows.some((m) => WAITING.has(status(m)))
+      const settled = rows.length >= Math.min(recipientCount, MAX_WAIT_RECIPIENTS) && !rows.some((m) => WAITING.has(status(m)))
       if (settled) return { rows, timedOut: false }
       if (Date.now() >= deadline) return { rows, timedOut: true }
     }

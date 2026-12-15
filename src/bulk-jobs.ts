@@ -54,7 +54,16 @@ export const CANCEL_BULK_JOB_DESCRIPTION =
   'counted. It cannot be undone. Check the job with the user first. ' +
   BULK_RULE
 
-const jobIdField = z.string().min(1).describe('The bulk job id from create_bulk_job or list_bulk_jobs.')
+function jobIdField(abilities: BulkJobAbilities) {
+  return z
+    .string()
+    .min(1)
+    .describe(
+      abilities.canStart
+        ? 'The bulk job id from create_bulk_job or list_bulk_jobs.'
+        : 'The bulk job id from list_bulk_jobs.',
+    )
+}
 
 export const createBulkJobShape = {
   message: z
@@ -119,7 +128,7 @@ export const createBulkJobShape = {
 }
 
 export const startBulkJobShape = {
-  job_id: jobIdField,
+  job_id: jobIdField({ canStart: true }),
   recipient_count: z
     .number()
     .int()
@@ -127,8 +136,9 @@ export const startBulkJobShape = {
     .describe('The number of recipients the user agreed to, as create_bulk_job showed it.'),
 }
 
-export const bulkJobIdShape = {
-  job_id: jobIdField,
+/** The job_id input of get, pause, resume and cancel, worded for the tool set. */
+export function bulkJobIdShape(abilities: BulkJobAbilities) {
+  return { job_id: jobIdField(abilities) }
 }
 
 export const listBulkJobsShape = {
@@ -309,10 +319,10 @@ export async function createBulkJob(env: CallEnv, rawInput: unknown): Promise<To
     throw err
   }
 
-  const invalidLines = result.invalid.slice(0, MAX_INVALID_SHOWN).map((row) => {
-    const phone = input.recipients[row.index]?.phone
-    return `  - row ${row.index + 1}${phone ? ` (${phone})` : ''}: ${row.reason}`
-  })
+  // Row numbers only: phone numbers stay out of tool output.
+  const invalidLines = result.invalid
+    .slice(0, MAX_INVALID_SHOWN)
+    .map((row) => `  - row ${row.index + 1}: ${row.reason}`)
   if (result.invalid.length > MAX_INVALID_SHOWN) {
     invalidLines.push(`  - and ${result.invalid.length - MAX_INVALID_SHOWN} more`)
   }
@@ -353,6 +363,17 @@ export async function createBulkJob(env: CallEnv, rawInput: unknown): Promise<To
     )
   }
   if (input.scheduled_at) lines.push(`Scheduled for ${input.scheduled_at}.`)
+  if (text === undefined) {
+    // A template job whose stored text did not load: never ask for approval blind.
+    lines.push(
+      '',
+      'The template text could not be loaded, so the user cannot check it yet. Call ' +
+        `get_bulk_job job_id=${id} and show the user its text and recipient count before you ` +
+        'ask them to confirm a start.',
+      `To drop it: cancel_bulk_job job_id=${id}. A draft not started is deleted after 24 hours.`,
+    )
+    return textResult(lines.join('\n'))
+  }
   lines.push(
     '',
     `Before you start it, tell the user: ${plural(valid, 'recipient')} will get this text, and ` +
@@ -363,9 +384,6 @@ export async function createBulkJob(env: CallEnv, rawInput: unknown): Promise<To
   return textResult(lines.join('\n'))
 }
 
-// create_bulk_job and start_bulk_job exist only in the full tool set.
-const FULL: BulkJobAbilities = { canStart: true }
-
 export async function startBulkJob(env: CallEnv, rawInput: unknown): Promise<ToolResult> {
   const input = rawInput as { job_id: string; recipient_count: number }
   const id = input.job_id.trim()
@@ -374,8 +392,8 @@ export async function startBulkJob(env: CallEnv, rawInput: unknown): Promise<Too
   const job = await env.api.bulkJob(id, undefined, env.signal)
   if (job.status !== 'draft') {
     return inputError(
-      `Not started: bulk job ${id} is ${job.status}, and only a draft can start.\n` +
-        formatBulkJob(job, FULL),
+      `Not started: bulk job ${id} is ${job.status}, and only a draft can start. ` +
+        `get_bulk_job job_id=${id} shows its state.`,
     )
   }
   const valid = n(job.validRows)

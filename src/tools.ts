@@ -39,7 +39,7 @@ import {
   markConversationReadShape,
 } from './conversations.js'
 import { sendDedupeKey } from './dedupe.js'
-import { describeWait, waitForPhone } from './send-wait.js'
+import { MAX_WAIT_RECIPIENTS, describeWait, waitForPhone } from './send-wait.js'
 import { OPTIONAL_TRUNK_ZERO } from './number-match.js'
 import { errorResult } from './errors.js'
 import { formatDevices, formatMessages } from './format.js'
@@ -127,7 +127,8 @@ const SEND_SMS_DESCRIPTION =
   'out. When the account has SMS queueing enabled the result includes an sms_batch_id; ' +
   'pass it to get_message_status to check per-recipient delivery. By default send_sms waits up ' +
   'to 10 seconds for the phone to send and reports it; pass wait false for many sends in a ' +
-  'row. Tell the user the next step the result gives. The result also has a ' +
+  'row. Sends to more than 100 recipients do not wait. Tell the user the next step the result ' +
+  'gives. The result also has a ' +
   'sent_at time; pass it as since to wait_for_incoming_sms to wait for a reply. To send a ' +
   'saved template, get its id and variable names from list_templates and pass template_id ' +
   'with a value for each variable in variables, in place of message.'
@@ -229,7 +230,8 @@ const sendSmsShape = {
     .optional()
     .describe(
       'Default true: wait up to 10 seconds for the phone to send the message, and report ' +
-        'it. Pass false when you make many separate send_sms calls in a row.',
+        'it. Pass false when you make many separate send_sms calls in a row. Sends to more than ' +
+        '100 recipients do not wait.',
     ),
   scheduled_at: z
     .string()
@@ -517,7 +519,11 @@ function allToolDefinitions(opts: BuildOptions): TextbeeToolDefinition[] {
       )
       lines.push(segmentNote)
       lines.push(`sms_batch_id: ${batchId}`)
-      if (!input.scheduled_at && input.wait !== false) {
+      if (!input.scheduled_at && input.wait !== false && recipientCount > MAX_WAIT_RECIPIENTS) {
+        lines.push(
+          `Not waiting for the phone: the status check covers at most ${MAX_WAIT_RECIPIENTS} recipients.`,
+        )
+      } else if (!input.scheduled_at && input.wait !== false) {
         // A failed read never makes the accepted send look failed.
         const snapshot = await waitForPhone(env, batchId, recipientCount)
         if (snapshot) lines.push(...describeWait(snapshot, recipientCount))
@@ -821,7 +827,7 @@ function allToolDefinitions(opts: BuildOptions): TextbeeToolDefinition[] {
       name: 'get_bulk_job',
       title: 'Get bulk job',
       description: GET_BULK_JOB_DESCRIPTION,
-      inputSchema: bulkJobIdShape,
+      inputSchema: bulkJobIdShape(bulkAbilities),
       annotations: { readOnlyHint: true, openWorldHint: true },
       handler: withClient((env, input) => getBulkJob(env, input, bulkAbilities)),
     },
@@ -829,7 +835,7 @@ function allToolDefinitions(opts: BuildOptions): TextbeeToolDefinition[] {
       name: 'pause_bulk_job',
       title: 'Pause bulk job',
       description: PAUSE_BULK_JOB_DESCRIPTION,
-      inputSchema: bulkJobIdShape,
+      inputSchema: bulkJobIdShape(bulkAbilities),
       annotations: {
         readOnlyHint: false,
         destructiveHint: false,
@@ -842,7 +848,7 @@ function allToolDefinitions(opts: BuildOptions): TextbeeToolDefinition[] {
       name: 'resume_bulk_job',
       title: 'Resume bulk job',
       description: RESUME_BULK_JOB_DESCRIPTION,
-      inputSchema: bulkJobIdShape,
+      inputSchema: bulkJobIdShape(bulkAbilities),
       annotations: {
         readOnlyHint: false,
         destructiveHint: false,
@@ -855,7 +861,7 @@ function allToolDefinitions(opts: BuildOptions): TextbeeToolDefinition[] {
       name: 'cancel_bulk_job',
       title: 'Cancel bulk job',
       description: CANCEL_BULK_JOB_DESCRIPTION,
-      inputSchema: bulkJobIdShape,
+      inputSchema: bulkJobIdShape(bulkAbilities),
       annotations: {
         readOnlyHint: false,
         destructiveHint: true,
