@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { buildToolDefinitions } from '../src/tools.js'
 import { staticCredentials } from '../src/credentials.js'
-import { TIME_INPUT_HINT } from '../src/call-env.js'
+import { TIME_INPUT_HINT, parseIsoTime } from '../src/call-env.js'
 import type { ToolResult } from '../src/types.js'
 
 const KEY = 'sk-time-inputs-test-key-0000'
@@ -206,6 +206,7 @@ describe.each(CASES)('$tool $field', (c) => {
   it.each([
     ['a date alone', '2026-12-15'],
     ['a time without an offset', '2026-12-15T10:00:00'],
+    ['a date that does not exist', '2026-02-30T10:00:00Z'],
   ])('refuses %s before any request', async (_label, value) => {
     const result = await tool(c.tool).handler({ ...c.base, [c.field]: value }, {})
 
@@ -231,10 +232,39 @@ describe.each(CASES)('$tool $field', (c) => {
     c.sent(value)
   })
 
+  it.each<[string, 'zulu' | 'offset', string, string]>([
+    ['milliseconds and Z', 'zulu', 'Z', '.000Z'],
+    ['a fraction of a second and +03:00', 'offset', '+03:00', '.5+03:00'],
+  ])('accepts a time with %s', async (_label, which, ending, replacement) => {
+    const value = c[which].slice(0, -ending.length) + replacement
+    expect(value.endsWith(replacement)).toBe(true)
+    c.answer()
+
+    const result = await tool(c.tool).handler({ ...c.base, [c.field]: value }, {})
+
+    expect(text(result)).not.toContain(TIME_INPUT_HINT)
+    expect(fetchMock).toHaveBeenCalled()
+  })
+
   it('says in the description that a full time with an offset is needed', () => {
     const shape = tool(c.tool).inputSchema as Record<string, { description?: string }>
     const description = shape[c.field]?.description ?? ''
     expect(description).toContain("A full time with the user's UTC offset")
     expect(description).toContain('A date alone or a time without an offset is refused.')
+  })
+})
+
+describe('parseIsoTime', () => {
+  it.each([
+    ['2026-12-15T09:00:00.000Z', Date.UTC(2026, 11, 15, 9, 0, 0, 0)],
+    ['2026-12-15T09:00:00.5+03:00', Date.UTC(2026, 11, 15, 6, 0, 0, 500)],
+    ['2026-12-15T09:00:00Z', Date.UTC(2026, 11, 15, 9, 0, 0, 0)],
+    ['2026-12-15T12:00:00+03:00', Date.UTC(2026, 11, 15, 9, 0, 0, 0)],
+  ])('reads %s', (value, ms) => {
+    expect(parseIsoTime(value)).toBe(ms)
+  })
+
+  it.each(['2026-02-30T10:00:00Z', '2026-12-15', '2026-12-15T10:00:00', 'yesterday'])('refuses %s', (value) => {
+    expect(parseIsoTime(value)).toBeUndefined()
   })
 })
