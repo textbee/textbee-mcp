@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Every time input refuses a date alone and a time without an offset: `scheduled_at` in `send_sms` and `create_bulk_job`, `from` and `to` in `get_messages` and `list_webhook_deliveries`, `since` in `wait_for_incoming_sms` and `read_at` in `mark_conversation_read`. Before, a date alone was read as UTC midnight. The error tells the agent to send a full time with the user's UTC offset, or a time ending in Z.
+
 ## 0.6.0 (2026-12-15)
 
 - `send_sms` waits up to 10 seconds for the phone to send a queued message and reports the result by status, then gives the user a next step. New `wait` input, default true; pass false for many sends in a row. Scheduled sends, and sends to more than 100 recipients, do not wait.

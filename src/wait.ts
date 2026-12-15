@@ -1,6 +1,6 @@
 import type { Message } from '@textbee/sdk'
 import { z } from 'zod'
-import { isoSeconds, inputError, parseIsoTime, textResult } from './call-env.js'
+import { TIME_INPUT_FORMAT, isoSeconds, inputError, parseIsoTime, textResult, timeInputError } from './call-env.js'
 import type { CallEnv } from './call-env.js'
 import { isTextbeeError } from './errors.js'
 import { messageBody } from './format.js'
@@ -38,9 +38,9 @@ export const waitForIncomingSmsShape = {
     .min(1)
     .optional()
     .describe(
-      'Only messages textbee stored at or after this time. ISO 8601 with Z or an offset, ' +
-        'for example 2026-12-07T10:12:06Z. Pass the sent_at from send_sms. Default: 2 minutes ' +
-        'before the call. At most 7 days back.',
+      'Only messages textbee stored at or after this time. ' +
+        TIME_INPUT_FORMAT +
+        ' Pass the sent_at from send_sms. Default: 2 minutes before the call. At most 7 days back.',
     ),
   wait_seconds: z
     .number()
@@ -118,9 +118,7 @@ export async function waitForIncomingSms(env: CallEnv, rawInput: unknown): Promi
   if (input.since !== undefined) {
     const parsed = parseIsoTime(input.since)
     if (parsed === undefined) {
-      return inputError(
-        'since must be an ISO 8601 date-time with Z or an offset, for example 2026-12-07T10:12:06Z.',
-      )
+      return timeInputError('since')
     }
     if (start - parsed > MAX_SINCE_MS) {
       return inputError('since can be at most 7 days back.')
