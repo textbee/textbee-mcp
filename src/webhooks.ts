@@ -13,6 +13,8 @@ export const WEBHOOK_EVENTS = [
   'MESSAGE_FAILED',
   'UNKNOWN_STATE',
   'SMS_STATUS_UPDATED',
+  'DEVICE_OFFLINE',
+  'DEVICE_ONLINE',
 ] as const
 
 const WEBHOOK_RULE =
@@ -48,7 +50,8 @@ const eventsField = z
   .max(WEBHOOK_EVENTS.length)
   .describe(
     'Events to deliver. MESSAGE_RECEIVED for incoming SMS; MESSAGE_SENT, MESSAGE_DELIVERED, ' +
-      'MESSAGE_FAILED, UNKNOWN_STATE and SMS_STATUS_UPDATED for outgoing SMS status.',
+      'MESSAGE_FAILED, UNKNOWN_STATE and SMS_STATUS_UPDATED for outgoing SMS status; ' +
+      'DEVICE_OFFLINE and DEVICE_ONLINE when a device stops or starts sending heartbeats.',
   )
 
 const nameField = z.string().min(1).max(64).describe('Label shown in the dashboard, up to 64 characters.')
