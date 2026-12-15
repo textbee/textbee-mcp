@@ -6,7 +6,7 @@
 
 MCP server for [textbee.dev](https://textbee.dev), the open source SMS gateway that turns an Android phone into an SMS API. Gives Claude, Cursor, and any MCP client the ability to send and read SMS through your own phone and your own number.
 
-Twenty-six tools: send and read SMS, wait for a reply, check delivery, read conversations, run bulk jobs, see plan usage and account totals, and manage webhooks and message templates. No per-message markup, works with self-hosted textbee instances.
+Twenty-six tools in the local server, 22 in the hosted connector: send and read SMS, wait for a reply, check delivery, read conversations, run bulk jobs, see plan usage and account totals, and manage webhooks and message templates. No per-message markup, works with self-hosted textbee instances.
 
 ## Setup
 
@@ -26,7 +26,7 @@ These use the hosted endpoint at `https://mcp.textbee.dev/mcp`, which runs the s
 
 One connection works on the web, in Claude Desktop, and in the Claude mobile apps (the mobile apps cannot add connectors themselves). On Team and Enterprise plans, an owner adds the connector for the organization first.
 
-The connector gets its own limited access. It can send SMS from your devices, read sent and received messages, and see your devices. Its tools also show plan usage and account totals, list conversations and mark them read, follow, pause and cancel bulk jobs, manage webhooks, and list, create, update and delete message templates. It cannot create, start or resume a bulk job, read webhook delivery history, or change your account, billing or API keys. textbee sends you an email for each new connection. To disconnect an app, open **API Keys**, then **Connected apps** in the dashboard.
+The connector gets its own limited access. It can send SMS from your devices, read sent and received messages, and see your devices. Its tools also show plan usage and account totals, list conversations and mark them read, follow, pause and cancel bulk jobs, manage webhooks, and list, create, update and delete message templates. It has 22 of the 26 tools: it cannot create, start or resume a bulk job, read webhook delivery history, or change your account, billing or API keys. textbee sends you an email for each new connection. To disconnect an app, open **API Keys**, then **Connected apps** in the dashboard.
 
 ### Claude Code
 

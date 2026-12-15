@@ -331,6 +331,26 @@ describe('bulk job reads and actions', () => {
     expect(out.split('\n')[0]).toBe(`Bulk job ${done}.`)
   })
 
+  it('resume_bulk_job resumes a paused job and shows its next steps', async () => {
+    respondInOrder([200, { data: { ...JOB, status: 'running', sentCount: 1, queuedCount: 1, smsBatchId: 'b1' } }])
+
+    const out = text(await tool('resume_bulk_job').handler({ job_id: 'job1' }, {}))
+
+    expect(call(0).method).toBe('POST')
+    expect(call(0).url.pathname).toBe('/api/v1/gateway/bulk-jobs/job1/resume')
+    expect(call(0).body).toBeUndefined()
+    expect(out.split('\n')[0]).toBe('Bulk job resumed.')
+    expect(out).toContain('Bulk job job1: running.')
+    expect(out).toContain('pause_bulk_job job_id=job1')
+    expect(tool('resume_bulk_job').annotations.readOnlyHint).toBe(false)
+  })
+
+  it('caps the list page at 10,000', () => {
+    const shape = tool('list_bulk_jobs').inputSchema as { page: { safeParse: (v: unknown) => { success: boolean } } }
+    expect(shape.page.safeParse(10_000).success).toBe(true)
+    expect(shape.page.safeParse(10_001).success).toBe(false)
+  })
+
   it('explains a conflict without a retry', async () => {
     respondInOrder([409, { message: 'Only a running job can be paused.' }])
 
