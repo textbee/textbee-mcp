@@ -174,7 +174,7 @@ Two ways:
 - **Hosted connector**, nothing to install: add `https://mcp.textbee.dev/mcp` to your app and click **Use a self-hosted server** on the sign-in page. Enter the address of your server and an API key from your own dashboard. Your server needs a public https address. Requests and the API key pass through mcp.textbee.dev.
 - **Local server**: connects directly to your instance, also on a private network.
 
-For the local server, set your own instance:
+For the local server, set the URL of your instance:
 
 ```json
 "env": {
