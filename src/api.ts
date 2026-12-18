@@ -662,7 +662,7 @@ export class TextbeeApi {
       ...(init.signal ? { signal: init.signal } : {}),
     })
 
-    const raw = await readBody(response).catch(connectionError)
+    const raw = await readBody(response).catch(brokenAnswer)
     const payload = this.#cleanAnswers ? cleanPayload(raw) : raw
     if (!response.ok) {
       const text = errorMessage(payload, response.status)
@@ -691,6 +691,14 @@ const CONNECTION_ERRORS = new Set([
 function connectionError(err: unknown): never {
   if (err instanceof Error && CONNECTION_ERRORS.has(err.name)) throw err
   throw new TypeError(err instanceof Error ? err.message : 'fetch failed', { cause: err })
+}
+
+/** The server already answered, so the request went out, whatever the error says. */
+function brokenAnswer(err: unknown): never {
+  const timedOut = err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')
+  const error = new TypeError('The answer ended too early.')
+  if (timedOut) error.name = err.name
+  throw error
 }
 
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308])

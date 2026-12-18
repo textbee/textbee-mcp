@@ -275,12 +275,17 @@ it('keeps waiting for an SMS when one request could not go out', async () => {
 
 describe('a fetch that fails with an error of its own', () => {
   const input = { message: 'hi', recipients: ['+15550100123'] }
-  const broken = () =>
-    new Response(new ReadableStream({ start: (c) => c.error(new Error('stream broke')) }), { status: 201 })
+  const broken = (error: Error = new Error('stream broke')) =>
+    new Response(new ReadableStream({ start: (c) => c.error(error) }), { status: 201 })
+  const refused = Object.assign(new Error('refused'), { code: 'ECONNREFUSED' })
 
   it.each<[string, () => Promise<Response>]>([
     ['before the answer', async () => Promise.reject(new Error('socket broke'))],
     ['inside the answer', async () => broken()],
+    ['inside the answer, with a connect error', async () => broken(refused)],
+    ['inside the answer, with a wrapped connect error', async () => broken(new TypeError('x', { cause: refused }))],
+    ['inside the answer, with NotSentError', async () => broken(Object.assign(new Error('x'), { name: 'NotSentError' }))],
+    ['inside the answer, after a timeout', async () => broken(Object.assign(new Error('x'), { name: 'TimeoutError' }))],
   ])('says that a send may still go out, %s', async (_name, fetch) => {
     const out = text(await run('send_sms', input, { fetch }, `${BASE}?token=secret-value`))
     expect(out).toContain('The message may still go out')
@@ -296,7 +301,7 @@ describe('a fetch that fails with an error of its own', () => {
   })
 
   it('still knows that a refused connection sent nothing', async () => {
-    const fetch = async () => Promise.reject(Object.assign(new Error('refused'), { code: 'ECONNREFUSED' }))
+    const fetch = async () => Promise.reject(refused)
     expect(text(await run('send_sms', input, { fetch }))).not.toContain('may still go out')
   })
 
@@ -309,7 +314,7 @@ describe('a fetch that fails with an error of its own', () => {
 
   it('keeps the signing secret of a webhook that may exist', async () => {
     const out = text(
-      await run('create_webhook', { delivery_url: 'https://hooks.example.com/x', events: ['MESSAGE_RECEIVED'] }, { fetch: async () => broken() }),
+      await run('create_webhook', { delivery_url: 'https://hooks.example.com/x', events: ['MESSAGE_RECEIVED'] }, { fetch: async () => broken(refused) }),
     )
     expect(out).toMatch(/signing secret/i)
   })
