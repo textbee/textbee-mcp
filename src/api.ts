@@ -676,7 +676,13 @@ export class TextbeeApi {
   }
 }
 
-const CONNECTION_ERRORS = new Set(['TimeoutError', 'AbortError', 'TypeError', 'NotSentError'])
+const CONNECTION_ERRORS = new Set([
+  'TimeoutError',
+  'AbortError',
+  'TypeError',
+  'NotSentError',
+  'UnexpectedResponseError',
+])
 
 /**
  * A host's fetch or a broken answer may fail with any error. All others become

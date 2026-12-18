@@ -293,6 +293,13 @@ describe('a fetch that fails with an error of its own', () => {
     expect(text(await run('send_sms', input, { fetch }))).not.toContain('may still go out')
   })
 
+  it('shows the text of an answer the host refused', async () => {
+    const refused = Object.assign(new Error('redirects are not followed'), { name: 'UnexpectedResponseError' })
+    const fetch = async () => Promise.reject(refused)
+    expect(text(await run('list_devices', undefined, { fetch }))).toContain('redirects are not followed')
+    expect(text(await run('send_sms', input, { fetch }))).toContain('The message may still go out')
+  })
+
   it('keeps the signing secret of a webhook that may exist', async () => {
     const out = text(
       await run('create_webhook', { delivery_url: 'https://hooks.example.com/x', events: ['MESSAGE_RECEIVED'] }, { fetch: async () => broken() }),
