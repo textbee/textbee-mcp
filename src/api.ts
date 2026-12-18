@@ -607,7 +607,7 @@ export class TextbeeApi {
     const base = new URL(this.#baseUrl)
     let current = url
     for (let hop = 0; ; hop++) {
-      const response = await this.#fetch(current, { ...init, redirect: 'manual' })
+      const response = await this.#fetch(current, { ...init, redirect: 'manual' }).catch(connectionError)
       if (!REDIRECT_STATUSES.has(response.status)) return response
 
       const next = redirectTarget(response.headers.get('location'), current)
@@ -662,7 +662,7 @@ export class TextbeeApi {
       ...(init.signal ? { signal: init.signal } : {}),
     })
 
-    const raw = await readBody(response)
+    const raw = await readBody(response).catch(connectionError)
     const payload = this.#cleanAnswers ? cleanPayload(raw) : raw
     if (!response.ok) {
       const text = errorMessage(payload, response.status)
@@ -674,6 +674,17 @@ export class TextbeeApi {
     }
     return { payload: payload as T, response }
   }
+}
+
+const CONNECTION_ERRORS = new Set(['TimeoutError', 'AbortError', 'TypeError', 'NotSentError'])
+
+/**
+ * A host's fetch or a broken answer may fail with any error. All others become
+ * the TypeError of the global fetch, so a write never looks as if it did not happen.
+ */
+function connectionError(err: unknown): never {
+  if (err instanceof Error && CONNECTION_ERRORS.has(err.name)) throw err
+  throw new TypeError(err instanceof Error ? err.message : 'fetch failed', { cause: err })
 }
 
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308])

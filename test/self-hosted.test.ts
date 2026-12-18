@@ -273,6 +273,43 @@ it('keeps waiting for an SMS when one request could not go out', async () => {
   expect(out).toContain('code 42')
 }, 25_000)
 
+describe('a fetch that fails with an error of its own', () => {
+  const input = { message: 'hi', recipients: ['+15550100123'] }
+  const broken = () =>
+    new Response(new ReadableStream({ start: (c) => c.error(new Error('stream broke')) }), { status: 201 })
+
+  it.each<[string, () => Promise<Response>]>([
+    ['before the answer', async () => Promise.reject(new Error('socket broke'))],
+    ['inside the answer', async () => broken()],
+  ])('says that a send may still go out, %s', async (_name, fetch) => {
+    const out = text(await run('send_sms', input, { fetch }, `${BASE}?token=secret-value`))
+    expect(out).toContain('The message may still go out')
+    expect(out).toContain('https://sms.example.com/api/v1')
+    expect(out).not.toContain('secret-value')
+  })
+
+  it('still knows that a refused connection sent nothing', async () => {
+    const fetch = async () => Promise.reject(Object.assign(new Error('refused'), { code: 'ECONNREFUSED' }))
+    expect(text(await run('send_sms', input, { fetch }))).not.toContain('may still go out')
+  })
+
+  it('keeps the signing secret of a webhook that may exist', async () => {
+    const out = text(
+      await run('create_webhook', { delivery_url: 'https://hooks.example.com/x', events: ['MESSAGE_RECEIVED'] }, { fetch: async () => broken() }),
+    )
+    expect(out).toMatch(/signing secret/i)
+  })
+})
+
+it('treats two spellings of one server as the same for duplicate sends', async () => {
+  const sendDedupe = createMemorySendDedupe()
+  const fetch = vi.fn(async () => json(201, { data: { successCount: 1, failureCount: 0 } }))
+  const input = { message: 'hi', recipients: ['+15550100123'] }
+  await run('send_sms', input, { fetch, sendDedupe }, 'https://sms.example.com')
+  await run('send_sms', input, { fetch, sendDedupe }, 'https://sms.example.com/api/v1/')
+  expect(fetch).toHaveBeenCalledTimes(1)
+})
+
 it('does not treat the same send on two servers as a duplicate', async () => {
   const sendDedupe = createMemorySendDedupe()
   const fetch = vi.fn(async () => json(201, { data: { successCount: 1, failureCount: 0 } }))
