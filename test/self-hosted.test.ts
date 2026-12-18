@@ -251,6 +251,18 @@ describe('a send without an answer', () => {
   })
 })
 
+it('keeps waiting for an SMS when one request could not go out', async () => {
+  let calls = 0
+  const fetch = async () => {
+    calls += 1
+    if (calls === 2) throw Object.assign(new Error('busy'), { name: 'NotSentError' })
+    const message = { _id: 'm1', direction: 'received', sender: '+15550100123', message: 'code 42', createdAt: new Date().toISOString() }
+    return json(200, { data: calls < 3 ? [] : [message], meta: {} })
+  }
+  const out = text(await run('wait_for_incoming_sms', { contains: ['42'], wait_seconds: 20 }, { fetch, selfHostedConnection: true }))
+  expect(out).toContain('code 42')
+}, 25_000)
+
 it('does not treat the same send on two servers as a duplicate', async () => {
   const sendDedupe = createMemorySendDedupe()
   const fetch = vi.fn(async () => json(201, { data: { successCount: 1, failureCount: 0 } }))

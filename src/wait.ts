@@ -313,7 +313,7 @@ function cancelledResult(sinceText: string): ToolResult {
 function isTransient(err: unknown): boolean {
   if (isTextbeeError(err)) return err.status === 429 || err.status >= 500
   if (err instanceof Error) {
-    return err.name === 'TimeoutError' || err.name === 'AbortError' || err.name === 'TypeError'
+    return ['TimeoutError', 'AbortError', 'TypeError', 'NotSentError'].includes(err.name)
   }
   return false
 }
