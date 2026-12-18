@@ -45,7 +45,7 @@ describe('plugin files', () => {
     expect(json('.agents/plugins/marketplace.json').plugins[0].source.path).toBe('./plugin')
   })
 
-  const logger = { info: () => {}, error: () => {} }
+  const logger = { info: () => {}, warn: () => {}, error: () => {} }
   const credentials = staticCredentials({
     apiKey: 'key',
     baseUrl: 'https://api.textbee.dev/api/v1',
