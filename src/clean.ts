@@ -4,6 +4,9 @@
 const MAX_FIELD = 1000
 const MAX_TEXT = 5000
 const MAX_DEPTH = 20
+// The API never pages more than 100 rows. More only costs time here.
+const MAX_ITEMS = 500
+const MAX_KEYS = 100
 const MAX_RESULT = 100_000
 
 // Fields that hold a text a person wrote, where line breaks are normal.
@@ -26,10 +29,15 @@ export function cleanPayload(value: unknown, key = '', depth = 0): unknown {
   }
   if (typeof value !== 'object' || value === null) return value
   if (depth >= MAX_DEPTH) return undefined
-  if (Array.isArray(value)) return value.map((item) => cleanPayload(item, key, depth + 1))
-  return Object.fromEntries(
-    Object.entries(value).map(([name, item]) => [cleanText(name, 200), cleanPayload(item, name, depth + 1)]),
-  )
+  if (Array.isArray(value)) return value.slice(0, MAX_ITEMS).map((item) => cleanPayload(item, key, depth + 1))
+  const copy: Record<string, unknown> = {}
+  let keys = 0
+  for (const name in value) {
+    if (++keys > MAX_KEYS) break
+    if (name === '__proto__') continue
+    copy[cleanText(name, 200)] = cleanPayload((value as Record<string, unknown>)[name], name, depth + 1)
+  }
+  return copy
 }
 
 /** The last guard: no tool answer is larger than this. */
