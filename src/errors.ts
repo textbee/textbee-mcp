@@ -227,5 +227,5 @@ function describeApiError(err: TextbeeError, ctx: ErrorContext): string {
     )
   }
 
-  return `${who} answered with an error (${err.status}): ${withoutUpgradeOffer(err.message)}`
+  return `${ctx.selfHostedConnection ? `${who} answered with an error` : 'textbee API error'} (${err.status}): ${withoutUpgradeOffer(err.message)}`
 }

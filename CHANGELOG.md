@@ -5,7 +5,7 @@
 - A self-hosted server that is older than a tool now gets a clear answer: "Your textbee server does not have this feature yet. Update your textbee server to the latest version, then try again." Before, some tools said that the id was wrong. `get_plan_and_usage` now returns this as an error.
 - New `fetch` build option: a host can check and make the requests itself.
 - New `selfHostedConnection` build option: error texts name the connection in the app, not environment variables or the textbee cloud, and text from the server is cleaned and cut before the model reads it.
-- An error that comes before a request goes out (the connection was refused, the name does not resolve) says that nothing was sent, not that the SMS may still go out.
+- An error that comes before a request goes out (the connection was refused, the name does not resolve) no longer says that the SMS may still go out.
 - The duplicate-send check counts the same send on two servers as two sends.
 
 ## 0.6.3 (2026-12-18)

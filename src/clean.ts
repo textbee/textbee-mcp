@@ -10,11 +10,12 @@ const MAX_KEYS = 100
 const MAX_RESULT = 100_000
 
 // Fields that hold a text a person wrote, where line breaks are normal.
-const TEXT_FIELDS = new Set(['message', 'body'])
+const TEXT_FIELDS = new Set(['message', 'body', 'messageTemplate'])
 
-const CONTROL = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu
-// Keeps line breaks, and the joiners that emoji and some scripts need.
-const CONTROL_EXCEPT_BREAKS = /(?:(?![\n\t\u200c\u200d])[\p{Cc}\p{Cf}])+/gu
+// Both keep the joiners that emoji and some scripts need. Cs is half of a character,
+// which a cut can leave behind.
+const CONTROL = /(?:(?![\u200c\u200d])[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}])+/gu
+const CONTROL_EXCEPT_BREAKS = /(?:(?![\n\t\u200c\u200d])[\p{Cc}\p{Cf}\p{Cs}])+/gu
 
 export function cleanText(value: string, max = MAX_FIELD): string {
   return value.slice(0, max).replace(CONTROL, ' ')
@@ -46,7 +47,7 @@ export function capResult<T extends { content: Array<{ type: 'text'; text: strin
     ...result,
     content: result.content.map((part) =>
       part.text.length > MAX_RESULT
-        ? { ...part, text: `${part.text.slice(0, MAX_RESULT)}\n[cut: the answer was too long]` }
+        ? { ...part, text: `${part.text.slice(0, MAX_RESULT).replace(/\p{Cs}/gu, '')}\n[cut: the answer was too long]` }
         : part,
     ),
   }

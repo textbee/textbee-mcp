@@ -203,6 +203,16 @@ describe('text from a server the user connected', () => {
     expect(out).toContain('one\ntwo 👩‍💻')
   })
 
+  it('keeps a long bulk text whole, and never leaves half a character', async () => {
+    const messageTemplate = `Hello\n${'x'.repeat(2000)} Reply STOP`
+    const job = { id: 'j1', status: 'running', messageTemplate, recipientCount: 1 }
+    expect(text(await run('get_bulk_job', { job_id: 'j1' }, { ...options, fetch: async () => json(200, { data: job }) }))).toContain('Reply STOP')
+    const devices = [{ _id: 'd1', enabled: true, name: `${'n'.repeat(999)}😀` }, { _id: 'd2', enabled: true, name: '👩‍💻' }]
+    const out = text(await run('list_devices', undefined, { ...options, fetch: async () => json(200, { data: devices }) }))
+    expect(out).not.toMatch(/\p{Cs}/u)
+    expect(out).toContain('👩‍💻')
+  })
+
   it('is cut when the whole answer is too long', async () => {
     const data = Array.from({ length: 3000 }, (_, i) => ({ _id: `d${i}`, name: 'n'.repeat(900), enabled: true }))
     const out = text(await run('list_devices', undefined, { ...options, fetch: async () => json(200, { data }) }))
