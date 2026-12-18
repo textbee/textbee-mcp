@@ -5,6 +5,7 @@ import { TextbeeError } from '@textbee/sdk'
 import type { Device, MessageList } from '@textbee/sdk'
 import { normalizeBaseUrl } from './config.js'
 import { TextbeeConfigError } from './errors.js'
+import { cleanPayload, cleanText } from './clean.js'
 import type { FetchLike } from './types.js'
 
 // The SDK takes no extra headers, no abort signal and no unknown query
@@ -47,6 +48,8 @@ export interface ApiClientOptions {
   headers?: Record<string, string> | undefined
   /** Replaces the global fetch for every request of this client. */
   fetch?: FetchLike | undefined
+  /** The server is not one we run: clean and cut every text in its answers. */
+  cleanAnswers?: boolean | undefined
 }
 
 export interface MessageQuery {
@@ -340,6 +343,7 @@ export class TextbeeApi {
   readonly #clientName: string
   readonly #headers: Record<string, string>
   readonly #fetch: FetchLike
+  readonly #cleanAnswers: boolean
 
   constructor(options: ApiClientOptions) {
     if (!options.apiKey) {
@@ -353,6 +357,7 @@ export class TextbeeApi {
     this.#headers = { ...(options.headers ?? {}) }
     // Looked up on each call, so a global fetch replaced later still counts.
     this.#fetch = options.fetch ?? ((url, init) => fetch(url, init))
+    this.#cleanAnswers = options.cleanAnswers === true
   }
 
   /** The result plus the server's Date header in ms, when it sent a valid one. */
@@ -657,9 +662,11 @@ export class TextbeeApi {
       ...(init.signal ? { signal: init.signal } : {}),
     })
 
-    const payload = await readBody(response)
+    const raw = await readBody(response)
+    const payload = this.#cleanAnswers ? cleanPayload(raw) : raw
     if (!response.ok) {
-      const message = errorMessage(payload, response.status)
+      const text = errorMessage(payload, response.status)
+      const message = this.#cleanAnswers ? cleanText(text, 300) : text
       if (response.status === 404 && MISSING_ROUTE.test(message)) {
         throw new MissingRouteError(`${method} ${path}`)
       }

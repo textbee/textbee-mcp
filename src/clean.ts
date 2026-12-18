@@ -1,0 +1,45 @@
+// Text from a server the user connected. The model reads it, so one field must
+// not be able to add lines of its own or flood the context.
+
+const MAX_FIELD = 1000
+const MAX_TEXT = 5000
+const MAX_DEPTH = 20
+const MAX_RESULT = 100_000
+
+// Fields that hold a text a person wrote, where line breaks are normal.
+const TEXT_FIELDS = new Set(['message', 'body'])
+
+const CONTROL = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu
+// Keeps line breaks, and the joiners that emoji and some scripts need.
+const CONTROL_EXCEPT_BREAKS = /(?:(?![\n\t\u200c\u200d])[\p{Cc}\p{Cf}])+/gu
+
+export function cleanText(value: string, max = MAX_FIELD): string {
+  return value.slice(0, max).replace(CONTROL, ' ')
+}
+
+/** A copy of a JSON value with every string cleaned and cut. */
+export function cleanPayload(value: unknown, key = '', depth = 0): unknown {
+  if (typeof value === 'string') {
+    return TEXT_FIELDS.has(key)
+      ? value.slice(0, MAX_TEXT).replace(CONTROL_EXCEPT_BREAKS, ' ')
+      : cleanText(value)
+  }
+  if (typeof value !== 'object' || value === null) return value
+  if (depth >= MAX_DEPTH) return undefined
+  if (Array.isArray(value)) return value.map((item) => cleanPayload(item, key, depth + 1))
+  return Object.fromEntries(
+    Object.entries(value).map(([name, item]) => [cleanText(name, 200), cleanPayload(item, name, depth + 1)]),
+  )
+}
+
+/** The last guard: no tool answer is larger than this. */
+export function capResult<T extends { content: Array<{ type: 'text'; text: string }> }>(result: T): T {
+  return {
+    ...result,
+    content: result.content.map((part) =>
+      part.text.length > MAX_RESULT
+        ? { ...part, text: `${part.text.slice(0, MAX_RESULT)}\n[cut: the answer was too long]` }
+        : part,
+    ),
+  }
+}

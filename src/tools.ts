@@ -41,6 +41,7 @@ import {
 import { sendDedupeKey } from './dedupe.js'
 import { MAX_WAIT_RECIPIENTS, describeWait, waitForPhone } from './send-wait.js'
 import { OPTIONAL_TRUNK_ZERO } from './number-match.js'
+import { capResult } from './clean.js'
 import { errorResult, isTextbeeError, mayHaveApplied } from './errors.js'
 import { formatDevices, formatMessages } from './format.js'
 import {
@@ -393,8 +394,13 @@ function allToolDefinitions(opts: BuildOptions): TextbeeToolDefinition[] {
         const creds = await opts.credentials(ctx)
         baseUrl = creds.baseUrl
         const options = clientOptions(creds.apiKey, creds.baseUrl, opts.clientName)
-        const api = new TextbeeApi({ ...options, headers: requestHeaders, fetch: opts.fetch })
-        return await body(
+        const api = new TextbeeApi({
+          ...options,
+          headers: requestHeaders,
+          fetch: opts.fetch,
+          cleanAnswers: opts.selfHostedConnection,
+        })
+        const result = await body(
           {
             api,
             apiKey: creds.apiKey,
@@ -405,6 +411,7 @@ function allToolDefinitions(opts: BuildOptions): TextbeeToolDefinition[] {
           },
           input,
         )
+        return opts.selfHostedConnection ? capResult(result) : result
       } catch (err) {
         return errorResult(err, { baseUrl, logger, selfHostedConnection: opts.selfHostedConnection })
       }
@@ -513,7 +520,7 @@ function allToolDefinitions(opts: BuildOptions): TextbeeToolDefinition[] {
         })
       }
       if (mayHaveApplied(err)) {
-        if (isTextbeeError(err)) lost = `textbee answered ${err.status}: ${err.message}.`
+        if (isTextbeeError(err)) lost = `${env.selfHostedConnection ? 'Your textbee server' : 'textbee'} answered ${err.status}: ${err.message}.`
         return undefined
       }
       throw err

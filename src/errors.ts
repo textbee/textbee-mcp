@@ -155,6 +155,8 @@ function describeApiError(err: TextbeeError, ctx: ErrorContext): string {
       ? (err.body as Record<string, unknown>)
       : {}
 
+  const who = ctx.selfHostedConnection ? 'Your textbee server' : 'textbee'
+
   if (err.status === 401 && ctx.selfHostedConnection) {
     return (
       `Your textbee server rejected the API key (401). Server: ${ctx.baseUrl}. The key may be ` +
@@ -197,7 +199,7 @@ function describeApiError(err: TextbeeError, ctx: ErrorContext): string {
   }
 
   if (err.status === 404) {
-    return `textbee returned 404: ${err.message}. The id may be wrong, or it may belong to a different account.`
+    return `${who} returned 404: ${err.message}. The id may be wrong, or it may belong to a different account.`
   }
 
   if (err.status === 400) {
@@ -207,15 +209,15 @@ function describeApiError(err: TextbeeError, ctx: ErrorContext): string {
         `textbee Android app or ${ctx.selfHostedConnection ? 'in the dashboard of your textbee server' : 'at https://textbee.dev/dashboard'}.`
       )
     }
-    return `textbee rejected the request (400): ${err.message}`
+    return `${who} rejected the request (400): ${err.message}`
   }
 
   if (err.status >= 500) {
     return (
-      `The textbee API returned ${err.status}: ${err.message}. This is a server-side ` +
+      `${ctx.selfHostedConnection ? who : 'The textbee API'} returned ${err.status}: ${err.message}. This is a server-side ` +
       `problem; wait a moment and retry. Base URL in use: ${ctx.baseUrl}.`
     )
   }
 
-  return `textbee API error (${err.status}): ${err.message}`
+  return `${who} answered with an error (${err.status}): ${err.message}`
 }
