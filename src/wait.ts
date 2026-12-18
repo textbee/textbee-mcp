@@ -9,7 +9,7 @@ import type { ToolResult } from './types.js'
 
 export const WAIT_FOR_INCOMING_SMS_DESCRIPTION =
   'Wait for a received SMS that matches. Use it after send_sms to wait for a reply, or to ' +
-  'wait for a code or confirmation from a service. Pass `since` = the `sent_at` that send_sms ' +
+  'wait for a confirmation. Pass `since` = the `sent_at` that send_sms ' +
   'returned, so a fast reply is not missed. Each call waits up to `wait_seconds`. If nothing ' +
   'matches, call again with the same `since` to keep waiting, send the message again, or ask ' +
   'the user.'

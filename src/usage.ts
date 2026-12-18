@@ -60,10 +60,6 @@ export function formatUsage(usage: Usage): string {
   const planName = capitalize(usage.plan?.name?.trim() || 'unknown')
   const details: string[] = []
   if (usage.plan?.interval) details.push(usage.plan.interval)
-  const price = usage.plan?.price
-  if (price && typeof price.amount === 'number') {
-    details.push(`${(price.amount / 100).toFixed(2)} ${(price.currency ?? '').toUpperCase()}`.trim())
-  }
   const head = [`Plan: ${planName}${details.length ? ` (${details.join(', ')})` : ''}.`]
   if (usage.status) head.push(`Status: ${usage.status}.`)
   const renews = day(usage.renewsAt)
