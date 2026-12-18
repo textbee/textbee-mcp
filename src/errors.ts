@@ -130,6 +130,8 @@ function describeError(err: unknown, rawCtx: ErrorContext): string {
     // wrap them further.
     if (err.name === 'TypeError') {
       if (ctx.selfHostedConnection) {
+        // The name only: the message may hold the address of the server.
+        if (err.cause instanceof Error) ctx.logger.error('connection error:', err.cause.name)
         return (
           `Could not reach your textbee server. Server: ${ctx.baseUrl}. Check that it is running ` +
           'and that its public https address works.'

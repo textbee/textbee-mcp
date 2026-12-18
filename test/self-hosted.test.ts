@@ -288,6 +288,13 @@ describe('a fetch that fails with an error of its own', () => {
     expect(out).not.toContain('secret-value')
   })
 
+  it('logs the name of the error, not its text', async () => {
+    const fetch = async () => Promise.reject(new RangeError('sms.example.com broke'))
+    await run('list_devices', undefined, { fetch, selfHostedConnection: true })
+    expect(silentLogger.error).toHaveBeenCalledWith('connection error:', 'RangeError')
+    expect(JSON.stringify(silentLogger.error.mock.calls)).not.toContain('sms.example.com')
+  })
+
   it('still knows that a refused connection sent nothing', async () => {
     const fetch = async () => Promise.reject(Object.assign(new Error('refused'), { code: 'ECONNREFUSED' }))
     expect(text(await run('send_sms', input, { fetch }))).not.toContain('may still go out')
