@@ -1,0 +1,44 @@
+{
+  "name": "textbee",
+  "version": "1.0.0",
+  "description": "Send and read SMS from your own phone number, through an Android phone you own.",
+  "author": {
+    "name": "textbee",
+    "email": "support@textbee.dev",
+    "url": "https://textbee.dev"
+  },
+  "homepage": "https://textbee.dev/mcp",
+  "repository": "https://github.com/textbee/textbee-mcp",
+  "license": "MIT",
+  "keywords": [
+    "sms",
+    "messaging",
+    "android",
+    "sms-gateway",
+    "textbee"
+  ],
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "textbee",
+    "shortDescription": "SMS from your own number",
+    "longDescription": "Send and read SMS through an Android phone you own. Text someone, read and answer your inbox, check delivery, and add SMS to the app you are building.",
+    "developerName": "Nuver Labs LLC",
+    "category": "Productivity",
+    "websiteURL": "https://textbee.dev",
+    "supportURL": "https://textbee.dev/support",
+    "privacyPolicyURL": "https://textbee.dev/privacy-policy",
+    "termsOfServiceURL": "https://textbee.dev/terms-of-service",
+    "defaultPrompt": [
+      "Text +15550100123 that I am running ten minutes late.",
+      "Show my unread texts and draft replies.",
+      "Did my last text arrive?"
+    ],
+    "composerIcon": "./assets/logo.png",
+    "logo": "./assets/logo.png",
+    "capabilities": [
+      "Read",
+      "Write"
+    ]
+  }
+}

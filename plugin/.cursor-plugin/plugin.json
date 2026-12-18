@@ -1,0 +1,20 @@
+{
+  "name": "textbee",
+  "version": "1.0.0",
+  "description": "Send and read SMS from your own phone number, through an Android phone you own.",
+  "author": {
+    "name": "textbee",
+    "email": "support@textbee.dev"
+  },
+  "homepage": "https://textbee.dev/mcp",
+  "repository": "https://github.com/textbee/textbee-mcp",
+  "license": "MIT",
+  "keywords": [
+    "sms",
+    "messaging",
+    "android",
+    "sms-gateway",
+    "textbee"
+  ],
+  "logo": "assets/logo.png"
+}

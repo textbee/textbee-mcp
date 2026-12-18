@@ -18,7 +18,12 @@ function walk(dir) {
 }
 
 const sourceFiles = walk('src')
-const proseFiles = ['README.md', 'CLAUDE.md']
+const proseFiles = [
+  'README.md',
+  'CLAUDE.md',
+  'gemini-extension.json',
+  ...walk('plugin').filter((path) => /\.(md|json)$/.test(path)),
+]
 
 for (const file of sourceFiles) {
   const text = readFileSync(file, 'utf8')
