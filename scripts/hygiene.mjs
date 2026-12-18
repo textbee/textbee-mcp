@@ -1,6 +1,6 @@
 // Repo hygiene gate, run in CI. Fails on:
 // - console.log anywhere in src/ (stdout is the MCP JSON-RPC channel)
-// - em or en dashes in source, README, or CLAUDE.md (house rule)
+// - em or en dashes in source, the READMEs (translations too), or CLAUDE.md (house rule)
 // - uppercase-acronym identifier casing (sendSMS, getSMS) that the SDK style bans
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
@@ -20,6 +20,7 @@ function walk(dir) {
 const sourceFiles = walk('src')
 const proseFiles = [
   'README.md',
+  ...readdirSync('.').filter((name) => /^README\..+\.md$/.test(name)),
   'CLAUDE.md',
   'gemini-extension.json',
   '.agents/plugins/marketplace.json',

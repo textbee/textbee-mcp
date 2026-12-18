@@ -4,6 +4,8 @@
 [![CI](https://github.com/textbee/textbee-mcp/actions/workflows/ci.yaml/badge.svg)](https://github.com/textbee/textbee-mcp/actions/workflows/ci.yaml)
 [![license](https://img.shields.io/npm/l/%40textbee%2Fmcp)](./LICENSE)
 
+**English** · [简体中文](README.zh-CN.md) · [Español](README.es.md) · [Português (Brasil)](README.pt-BR.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [Polski](README.pl.md)
+
 MCP server for [textbee.dev](https://textbee.dev), the open source SMS gateway that turns an Android phone into an SMS API. Gives Claude, Cursor, and any MCP client the ability to send and read SMS through your own phone and your own number.
 
 Twenty-six tools in the local server, 22 in the hosted connector: send and read SMS, wait for a reply, check delivery, read conversations, run bulk jobs, see plan usage and account totals, and manage webhooks and message templates. No per-message markup, works with self-hosted textbee instances.
