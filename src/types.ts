@@ -87,7 +87,8 @@ export interface BuildOptions {
   /**
    * Replaces the global fetch for every request to the textbee API. For a host
    * that lets users name their own server and must check each connection.
-   * Redirects arrive as 3xx answers (`redirect: 'manual'`). Omit for stdio.
+   * Redirects arrive as 3xx answers (`redirect: 'manual'`). It must set its own
+   * timeout: installFetchTimeout covers only the global fetch. Omit for stdio.
    */
   fetch?: FetchLike | undefined
   /**

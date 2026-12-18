@@ -173,7 +173,12 @@ function checkBody(body: string | undefined): string | undefined {
 }
 
 /** The errors textbee gives for a template write, as steps the agent can take. */
-function templateWriteError(err: unknown, name: string | undefined, templateId?: string): ToolResult | undefined {
+function templateWriteError(
+  env: CallEnv,
+  err: unknown,
+  name: string | undefined,
+  templateId?: string,
+): ToolResult | undefined {
   if (!isTextbeeError(err)) return undefined
   const body =
     typeof err.body === 'object' && err.body !== null ? (err.body as Record<string, unknown>) : {}
@@ -181,7 +186,7 @@ function templateWriteError(err: unknown, name: string | undefined, templateId?:
     return inputError(
       `Not saved: the account is at its template limit. ${err.message} Do not retry. Tell the ` +
         'user. They can delete a template they no longer need (list_templates, then ' +
-        'delete_template on their word) or upgrade at https://textbee.dev/#pricing.',
+        `delete_template on their word)${env.selfHostedConnection ? '' : ' or upgrade at https://textbee.dev/#pricing'}.`,
     )
   }
   if (err.status === 409) {
@@ -220,7 +225,7 @@ export async function createTemplate(env: CallEnv, rawInput: unknown): Promise<T
     const template = await env.api.createTemplate({ name, body: input.body })
     return textResult(savedLines('Template created.', template))
   } catch (err) {
-    const result = templateWriteError(err, name)
+    const result = templateWriteError(env, err, name)
     if (result) return result
     throw err
   }
@@ -243,7 +248,7 @@ export async function updateTemplate(env: CallEnv, rawInput: unknown): Promise<T
     })
     return textResult(savedLines('Template updated.', template))
   } catch (err) {
-    const result = templateWriteError(err, name, templateId)
+    const result = templateWriteError(env, err, name, templateId)
     if (result) return result
     throw err
   }
@@ -256,7 +261,7 @@ export async function deleteTemplate(env: CallEnv, rawInput: unknown): Promise<T
   try {
     await env.api.deleteTemplate(templateId)
   } catch (err) {
-    const result = templateWriteError(err, undefined, templateId)
+    const result = templateWriteError(env, err, undefined, templateId)
     if (result) return result
     throw err
   }

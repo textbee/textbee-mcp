@@ -80,6 +80,27 @@ describe('a server older than the feature', () => {
     ['get_plan_and_usage', undefined],
     ['send_sms', { template_id: 't1', recipients: ['+15550100123'] }],
   ]
+  it.each([
+    ['create_bulk_job', { message: 'hi', recipients: [{ phone: '+15550100123' }] }],
+    ['start_bulk_job', { job_id: 'j1', recipient_count: 1 }],
+    ['resume_bulk_job', { job_id: 'j1' }],
+  ])('%s with a full key says to update the server', async (name, input) => {
+    expect(text(await run(name, input, { fetch: oldServer }))).toContain(UPDATE)
+  })
+
+  it.each([
+    'https://sms.example.com/api/v1',
+    'https://api.textbee.dev/api/v1',
+  ])('keeps the real error when a template renders empty on %s', async (base) => {
+    const fetch = async (url: URL) =>
+      url.pathname.endsWith('/templates')
+        ? json(200, { data: [], meta: {} })
+        : json(400, { success: false, error: 'Message cannot be blank' })
+    const out = text(await run('send_sms', { template_id: 't1', recipients: ['+15550100123'] }, { fetch }, base))
+    expect(out).toContain('Message cannot be blank')
+    expect(out).not.toContain('does not have')
+  })
+
   it.each(missing)('%s says to update the server', async (name, input) => {
     const result = await run(name, input, { fetch: oldServer, connectedApp: true })
     expect(result.isError).toBe(true)
@@ -120,6 +141,17 @@ describe('the fetch option', () => {
     expect(String(url)).toBe(`${BASE}/gateway/devices`)
     expect(init.redirect).toBe('manual')
   })
+
+  it('also makes the request after a redirect on the same host', async () => {
+    const fetch = vi.fn(async (url: URL, _init: RequestInit) =>
+      url.pathname.startsWith('/new')
+        ? json(200, { data: [] })
+        : new Response(null, { status: 307, headers: { location: '/new/devices' } }),
+    )
+    expect((await run('list_devices', undefined, { fetch })).isError).not.toBe(true)
+    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(globalFetch).not.toHaveBeenCalled()
+  })
 })
 
 describe('selfHostedConnection error texts', () => {
@@ -130,6 +162,16 @@ describe('selfHostedConnection error texts', () => {
     ['a page that is not the API', async () => new Response('<html>'), 'Check that this address is the textbee API'],
     ['a limit', async () => json(429, { message: 'Limit', hasReachedLimit: true }), 'on your own textbee server'],
   ]
+  it('a template limit and a disabled device', async () => {
+    const limit = async () => json(400, { error: 'Template limit reached.', hasReachedLimit: true })
+    const device = async () => json(400, { error: 'No enabled device found' })
+    const options = { selfHostedConnection: true }
+    expect(text(await run('create_template', { name: 'a', body: 'b' }, { ...options, fetch: limit }))).not.toContain('textbee.dev')
+    const out = text(await run('send_sms', { message: 'a', recipients: ['+15550100123'] }, { ...options, fetch: device }))
+    expect(out).toContain('in the dashboard of your textbee server')
+    expect(out).not.toContain('textbee.dev')
+  })
+
   it.each(cases)('%s', async (_name, fetch, expected) => {
     const out = text(await run('get_messages', {}, { fetch, selfHostedConnection: true }))
     expect(out).toContain(expected)

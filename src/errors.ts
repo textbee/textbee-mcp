@@ -70,7 +70,7 @@ function describeError(err: unknown, rawCtx: ErrorContext): string {
   if (err instanceof Error && err.name === 'MissingRouteError') {
     return isCloud(ctx.baseUrl)
       ? `textbee returned 404: the API has no ${err.message}.`
-      : `${UPDATE_SERVER} Missing: ${err.message}. Base URL in use: ${ctx.baseUrl}.`
+      : `${UPDATE_SERVER} Missing: ${err.message}. If the server is up to date, check its address: ${ctx.baseUrl}.`
   }
 
   if (err instanceof Error && err.name === 'UnexpectedResponseError') {
@@ -175,8 +175,8 @@ function describeApiError(err: TextbeeError, ctx: ErrorContext): string {
   if (err.status === 400) {
     if (err.message.includes('No enabled device found')) {
       return (
-        `${err.message} Call list_devices to see the account's phones, or enable one ` +
-        `in the textbee Android app or at https://textbee.dev/dashboard.`
+        `${err.message} Call list_devices to see the account's phones, or enable one in the ` +
+        `textbee Android app or ${ctx.selfHostedConnection ? 'in the dashboard of your textbee server' : 'at https://textbee.dev/dashboard'}.`
       )
     }
     return `textbee rejected the request (400): ${err.message}`

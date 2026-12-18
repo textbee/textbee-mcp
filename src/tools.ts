@@ -395,7 +395,14 @@ function allToolDefinitions(opts: BuildOptions): TextbeeToolDefinition[] {
         const options = clientOptions(creds.apiKey, creds.baseUrl, opts.clientName)
         const api = new TextbeeApi({ ...options, headers: requestHeaders, fetch: opts.fetch })
         return await body(
-          { api, apiKey: creds.apiKey, baseUrl, logger, signal: ctx?.signal },
+          {
+            api,
+            apiKey: creds.apiKey,
+            baseUrl,
+            logger,
+            signal: ctx?.signal,
+            selfHostedConnection: opts.selfHostedConnection,
+          },
           input,
         )
       } catch (err) {
@@ -496,10 +503,13 @@ function allToolDefinitions(opts: BuildOptions): TextbeeToolDefinition[] {
           : {}),
       ...(input.scheduled_at !== undefined ? { scheduledAt: input.scheduled_at } : {}),
     }
-    const sent = await env.api.sendSms(body).catch((err: unknown) => {
-      // A server older than templates ignores templateId and asks for the text.
-      if (templateId !== undefined && isTextbeeError(err) && err.status === 400 && err.message === 'Message cannot be blank') {
-        throw new MissingRouteError('template_id in POST /gateway/send-sms')
+    const sent = await env.api.sendSms(body).catch(async (err: unknown) => {
+      // A server older than templates ignores templateId and asks for the text. A
+      // current one gives the same answer when the template renders empty.
+      if (templateId !== undefined && isTextbeeError(err) && err.status === 400 && /cannot be blank/i.test(err.message)) {
+        await env.api.listTemplates({ limit: 1 }, env.signal).catch((probe: unknown) => {
+          if (probe instanceof MissingRouteError) throw probe
+        })
       }
       throw err
     })

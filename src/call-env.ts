@@ -9,6 +9,8 @@ export interface CallEnv {
   logger: Logger
   /** Fires when the MCP client cancels the call. */
   signal?: AbortSignal | undefined
+  /** See BuildOptions.selfHostedConnection. */
+  selfHostedConnection?: boolean | undefined
 }
 
 export function textResult(text: string): ToolResult {
