@@ -8,13 +8,19 @@
     "source": "github"
   },
   "websiteUrl": "https://textbee.dev/mcp",
-  "version": "0.6.1",
+  "version": "0.6.2",
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://mcp.textbee.dev/mcp"
+    }
+  ],
   "packages": [
     {
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "@textbee/mcp",
-      "version": "0.6.1",
+      "version": "0.6.2",
       "transport": {
         "type": "stdio"
       },
