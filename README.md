@@ -81,6 +81,12 @@ The same object in `~/.cursor/mcp.json`. Cursor can also add `https://mcp.textbe
 
 Full setup guide: [textbee.dev/docs/agents/mcp](https://textbee.dev/docs/agents/mcp).
 
+### Kiro
+
+[![Add to Kiro](https://kiro.dev/images/add-to-kiro.svg)](https://kiro.dev/launch/mcp/add?name=textbee&config=%7B%22url%22%3A%22https%3A%2F%2Fmcp.textbee.dev%2Fmcp%22%2C%22disabled%22%3Afalse%2C%22autoApprove%22%3A%5B%5D%7D)
+
+The button adds the hosted server. Sign in to textbee in the browser and click **Allow**.
+
 ### Slow first start
 
 `npx` downloads the package on first run. If your client times out waiting, install globally once and point the config at the binary:
@@ -205,6 +211,13 @@ Credentials are resolved per tool call, so a multi-tenant host can inject a diff
 A host whose keys belong to connected apps sets `connectedApp: true`. The tools those keys cannot call (`create_bulk_job`, `start_bulk_job`, `resume_bulk_job` and `list_webhook_deliveries`, exported as `CONNECTED_APP_EXCLUDED_TOOLS`) are then left out, and no tool text names them.
 
 A host can add fixed headers to every request to the textbee API with `requestHeaders`. They are never taken from tool input, and they go to whatever base URL the credentials resolve to, so pin the base URL when a header carries a secret. Redirects are followed only to the same host. An http base URL may move to https on that host, never back to http. So these headers and the API key never reach another host.
+
+## Support and privacy
+
+- Help: https://textbee.dev/support or support@textbee.dev
+- Bugs and ideas: [GitHub issues](https://github.com/textbee/textbee-mcp/issues)
+- [Privacy policy](https://textbee.dev/privacy-policy)
+- [Terms of service](https://textbee.dev/terms-of-service)
 
 ## License
 
