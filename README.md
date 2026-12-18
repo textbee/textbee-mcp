@@ -191,6 +191,8 @@ A host whose keys belong to connected apps sets `connectedApp: true`. The tools 
 
 A host can add fixed headers to every request to the textbee API with `requestHeaders`. They are never taken from tool input, and they go to whatever base URL the credentials resolve to, so pin the base URL when a header carries a secret. Redirects are followed only to the same host. An http base URL may move to https on that host, never back to http. So these headers and the API key never reach another host.
 
+A host that lets users connect their own servers passes `fetch`: every request to the textbee API goes through it. It must limit where it connects and set its own timeout. With `selfHostedConnection: true`, error texts speak about the user's server.
+
 ## License
 
 MIT. Part of the [textbee](https://github.com/textbee/textbee) project.
