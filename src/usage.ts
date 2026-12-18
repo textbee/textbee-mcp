@@ -1,7 +1,6 @@
 import { textResult } from './call-env.js'
 import type { CallEnv } from './call-env.js'
 import type { Usage, UsageLimit } from './api.js'
-import { isTextbeeError } from './errors.js'
 import type { ToolResult } from './types.js'
 
 export const GET_PLAN_AND_USAGE_DESCRIPTION =
@@ -9,17 +8,7 @@ export const GET_PLAN_AND_USAGE_DESCRIPTION =
   'devices, webhooks and templates in use, and the renewal date.'
 
 export async function getPlanAndUsage(env: CallEnv): Promise<ToolResult> {
-  let usage: Usage
-  try {
-    usage = await env.api.getUsage(env.signal)
-  } catch (err) {
-    // Self-hosted servers older than the route answer 404.
-    if (isTextbeeError(err) && err.status === 404) {
-      return textResult('This textbee server does not support plan and usage yet.')
-    }
-    throw err
-  }
-  return textResult(formatUsage(usage))
+  return textResult(formatUsage(await env.api.getUsage(env.signal)))
 }
 
 const UNLIMITED = -1

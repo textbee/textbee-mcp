@@ -8,7 +8,7 @@
     "source": "github"
   },
   "websiteUrl": "https://textbee.dev/mcp",
-  "version": "0.6.2",
+  "version": "0.7.0",
   "remotes": [
     {
       "type": "streamable-http",
@@ -20,7 +20,7 @@
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "@textbee/mcp",
-      "version": "0.6.2",
+      "version": "0.7.0",
       "transport": {
         "type": "stdio"
       },

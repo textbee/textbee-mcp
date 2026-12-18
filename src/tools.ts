@@ -1,7 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { countSmsSegments } from '@textbee/sdk'
 import { z } from 'zod'
-import { TextbeeApi } from './api.js'
+import { MissingRouteError, TextbeeApi } from './api.js'
 import type { CallEnv } from './call-env.js'
 import { TIME_INPUT_FORMAT, inputError, isoSeconds, parseIsoTime, timeInputError } from './call-env.js'
 import { TEXTBEE_DEFAULT_BASE_URL, VERSION, stderrLogger } from './config.js'
@@ -41,7 +41,7 @@ import {
 import { sendDedupeKey } from './dedupe.js'
 import { MAX_WAIT_RECIPIENTS, describeWait, waitForPhone } from './send-wait.js'
 import { OPTIONAL_TRUNK_ZERO } from './number-match.js'
-import { errorResult } from './errors.js'
+import { errorResult, isTextbeeError } from './errors.js'
 import { formatDevices, formatMessages } from './format.js'
 import {
   GET_MESSAGE_STATUS_DESCRIPTION,
@@ -393,13 +393,13 @@ function allToolDefinitions(opts: BuildOptions): TextbeeToolDefinition[] {
         const creds = await opts.credentials(ctx)
         baseUrl = creds.baseUrl
         const options = clientOptions(creds.apiKey, creds.baseUrl, opts.clientName)
-        const api = new TextbeeApi({ ...options, headers: requestHeaders })
+        const api = new TextbeeApi({ ...options, headers: requestHeaders, fetch: opts.fetch })
         return await body(
           { api, apiKey: creds.apiKey, baseUrl, logger, signal: ctx?.signal },
           input,
         )
       } catch (err) {
-        return errorResult(err, { baseUrl, logger })
+        return errorResult(err, { baseUrl, logger, selfHostedConnection: opts.selfHostedConnection })
       }
     }
   }
@@ -454,7 +454,7 @@ function allToolDefinitions(opts: BuildOptions): TextbeeToolDefinition[] {
     const deviceId = input.device_id?.trim() || undefined
 
     const dedupeKey = opts.sendDedupe
-      ? sendDedupeKey(env.apiKey, dedupeText(input.message, templateId, input), recipients)
+      ? sendDedupeKey(`${env.baseUrl} ${env.apiKey}`, dedupeText(input.message, templateId, input), recipients)
       : undefined
     if (opts.sendDedupe && dedupeKey) {
       const earlier = opts.sendDedupe.check(dedupeKey)
@@ -477,7 +477,7 @@ function allToolDefinitions(opts: BuildOptions): TextbeeToolDefinition[] {
     const localTime = Date.now()
     // No abort signal: a send cut off midway may still go out, and the agent
     // would then not know it.
-    const sent = await env.api.sendSms({
+    const body = {
       ...(templateId !== undefined
         ? {
             templateId,
@@ -495,6 +495,13 @@ function allToolDefinitions(opts: BuildOptions): TextbeeToolDefinition[] {
           ? { simSubscriptionId: input.sim_subscription_id }
           : {}),
       ...(input.scheduled_at !== undefined ? { scheduledAt: input.scheduled_at } : {}),
+    }
+    const sent = await env.api.sendSms(body).catch((err: unknown) => {
+      // A server older than templates ignores templateId and asks for the text.
+      if (templateId !== undefined && isTextbeeError(err) && err.status === 400 && err.message === 'Message cannot be blank') {
+        throw new MissingRouteError('template_id in POST /gateway/send-sms')
+      }
+      throw err
     })
     const result = (sent.data ?? {}) as Record<string, unknown>
     // The earlier of this machine's clock (before the call) and the server's

@@ -1,0 +1,150 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { buildToolDefinitions } from '../src/tools.js'
+import { staticCredentials } from '../src/credentials.js'
+import { createMemorySendDedupe } from '../src/dedupe.js'
+import type { BuildOptions, ToolResult } from '../src/types.js'
+
+const KEY = 'sk-self-hosted-test-key-0000'
+const BASE = 'https://sms.example.com/api/v1'
+const UPDATE =
+  'Your textbee server does not have this feature yet. Update your textbee server to the latest version, then try again.'
+const silentLogger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() }
+const globalFetch = vi.fn()
+
+function json(status: number, body: unknown): Response {
+  return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+}
+
+function tools(opts: Partial<BuildOptions> = {}, baseUrl = BASE) {
+  return buildToolDefinitions({
+    credentials: staticCredentials({ apiKey: KEY, baseUrl, timeoutMs: 30_000 }),
+    logger: silentLogger,
+    ...opts,
+  })
+}
+
+async function run(name: string, input: unknown, opts?: Partial<BuildOptions>, baseUrl?: string): Promise<ToolResult> {
+  const tool = tools(opts, baseUrl).find((t) => t.name === name)
+  if (!tool) throw new Error(`no tool ${name}`)
+  return tool.handler(input, {})
+}
+
+const text = (result: ToolResult) => result.content.map((c) => c.text).join('\n')
+
+/** Routes of a 2.9 to 2.11 server. Every other path gets the framework's 404. */
+const OLD_ROUTES = [
+  /^POST \/api\/v1\/gateway\/send-sms$/,
+  /^GET \/api\/v1\/gateway\/(messages|devices|stats)$/,
+  /^GET \/api\/v1\/webhooks(\/notifications)?$/,
+  /^POST \/api\/v1\/webhooks$/,
+  /^PATCH \/api\/v1\/webhooks\/[^/]+$/,
+]
+
+const oldServer = vi.fn(async (url: URL, init: RequestInit) => {
+  const route = `${init.method} ${url.pathname}`
+  if (!OLD_ROUTES.some((r) => r.test(route))) {
+    return json(404, { message: `Cannot ${route}`, error: 'Not Found', statusCode: 404 })
+  }
+  if (route.endsWith('/send-sms')) {
+    const body = JSON.parse(String(init.body)) as { message?: string }
+    return body.message
+      ? json(201, { data: { successCount: 1, failureCount: 0 } })
+      : json(400, { success: false, error: 'Message cannot be blank' })
+  }
+  if (route.endsWith('/stats')) return json(200, { data: { totalSentSMSCount: 1 } })
+  return json(200, { data: [], meta: { limit: 1 } })
+})
+
+beforeEach(() => {
+  vi.stubGlobal('fetch', globalFetch)
+  globalFetch.mockRejectedValue(new Error('the global fetch must not run'))
+})
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.clearAllMocks()
+})
+
+describe('a server older than the feature', () => {
+  const missing: Array<[string, unknown]> = [
+    ['list_templates', {}],
+    ['create_template', { name: 'a', body: 'b' }],
+    ['update_template', { template_id: 't1', name: 'a' }],
+    ['delete_template', { template_id: 't1' }],
+    ['list_conversations', {}],
+    ['count_unread_conversations', {}],
+    ['mark_conversation_read', { contact: '+15550100123' }],
+    ['list_bulk_jobs', {}],
+    ['get_bulk_job', { job_id: 'j1' }],
+    ['pause_bulk_job', { job_id: 'j1' }],
+    ['cancel_bulk_job', { job_id: 'j1' }],
+    ['get_plan_and_usage', undefined],
+    ['send_sms', { template_id: 't1', recipients: ['+15550100123'] }],
+  ]
+  it.each(missing)('%s says to update the server', async (name, input) => {
+    const result = await run(name, input, { fetch: oldServer, connectedApp: true })
+    expect(result.isError).toBe(true)
+    expect(text(result)).toContain(UPDATE)
+    expect(text(result)).toContain(BASE)
+    expect(text(result)).not.toContain(KEY)
+  })
+
+  it.each([
+    ['send_sms', { message: 'hi', recipients: ['+15550100123'] }],
+    ['get_messages', {}],
+    ['list_devices', undefined],
+    ['get_account_stats', undefined],
+    ['list_webhooks', undefined],
+  ])('%s still works', async (name, input) => {
+    expect((await run(name, input, { fetch: oldServer })).isError).not.toBe(true)
+  })
+
+  it('keeps the "wrong id" text for a 404 of a route that exists', async () => {
+    const fetch = async () => json(404, { message: 'Bulk job not found' })
+    expect(text(await run('get_bulk_job', { job_id: 'j1' }, { fetch }))).toContain('No bulk job with id j1')
+  })
+
+  it('never tells a cloud user to update a server', async () => {
+    const fetch = async () => json(404, { statusCode: 404, message: 'Cannot GET /api/v1/gateway/templates' })
+    const out = text(await run('list_templates', {}, { fetch }, 'https://api.textbee.dev/api/v1'))
+    expect(out).not.toContain('Update your')
+    expect(out).toContain('404')
+  })
+})
+
+describe('the fetch option', () => {
+  it('replaces the global fetch, and asks for redirects to be returned', async () => {
+    const fetch = vi.fn(async (_url: URL, _init: RequestInit) => json(200, { data: [] }))
+    await run('list_devices', undefined, { fetch })
+    expect(globalFetch).not.toHaveBeenCalled()
+    const [url, init] = fetch.mock.calls[0] as [URL, RequestInit]
+    expect(String(url)).toBe(`${BASE}/gateway/devices`)
+    expect(init.redirect).toBe('manual')
+  })
+})
+
+describe('selfHostedConnection error texts', () => {
+  const cases: Array<[string, NonNullable<BuildOptions['fetch']>, string]> = [
+    ['a revoked key', async () => json(401, { message: 'Unauthorized' }), 'Connect textbee again in your app'],
+    ['a timeout', async () => { throw new DOMException('slow', 'TimeoutError') }, 'did not answer in time'],
+    ['no connection', async () => { throw new TypeError('fetch failed') }, 'Could not reach your textbee server'],
+    ['a page that is not the API', async () => new Response('<html>'), 'Check that this address is the textbee API'],
+    ['a limit', async () => json(429, { message: 'Limit', hasReachedLimit: true }), 'on your own textbee server'],
+  ]
+  it.each(cases)('%s', async (_name, fetch, expected) => {
+    const out = text(await run('get_messages', {}, { fetch, selfHostedConnection: true }))
+    expect(out).toContain(expected)
+    expect(out).not.toMatch(/TEXTBEE_|textbee\.dev/)
+    expect(out).not.toContain(KEY)
+  })
+})
+
+it('does not treat the same send on two servers as a duplicate', async () => {
+  const sendDedupe = createMemorySendDedupe()
+  const fetch = vi.fn(async () => json(201, { data: { successCount: 1, failureCount: 0 } }))
+  const input = { message: 'hi', recipients: ['+15550100123'] }
+  await run('send_sms', input, { fetch, sendDedupe })
+  await run('send_sms', input, { fetch, sendDedupe }, 'https://other.example.com/api/v1')
+  expect(fetch).toHaveBeenCalledTimes(2)
+  await run('send_sms', input, { fetch, sendDedupe })
+  expect(fetch).toHaveBeenCalledTimes(2)
+})

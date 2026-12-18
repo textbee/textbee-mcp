@@ -631,8 +631,8 @@ describe('get_plan_and_usage', () => {
   it('explains a 404 from an older self-hosted server', async () => {
     fetchMock.mockImplementation(async () => jsonResponse(404, { statusCode: 404, message: 'Cannot GET /api/v1/billing/usage' }))
     const result = await tool('get_plan_and_usage').handler(undefined, {})
-    expect(result.isError).toBeUndefined()
-    expect(text(result)).toBe('This textbee server does not support plan and usage yet.')
+    expect(result.isError).toBe(true)
+    expect(text(result)).toContain('Update your textbee server to the latest version')
   })
 })
 

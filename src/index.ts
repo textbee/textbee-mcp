@@ -10,6 +10,7 @@ export {
 export type {
   BuildOptions,
   CredentialResolver,
+  FetchLike,
   Logger,
   ResolvedCredentials,
   SendDedupe,
