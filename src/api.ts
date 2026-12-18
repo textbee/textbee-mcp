@@ -5,6 +5,8 @@ import { TextbeeError } from '@textbee/sdk'
 import type { Device, MessageList } from '@textbee/sdk'
 import { normalizeBaseUrl } from './config.js'
 import { TextbeeConfigError } from './errors.js'
+import { cleanPayload, cleanText } from './clean.js'
+import type { FetchLike } from './types.js'
 
 // The SDK takes no extra headers, no abort signal and no unknown query
 // parameters, so every tool call goes through this client. It sends the same
@@ -44,6 +46,10 @@ export interface ApiClientOptions {
   clientName: string
   /** Fixed headers from the host (never from tool input). The client's own headers win on a clash. */
   headers?: Record<string, string> | undefined
+  /** Replaces the global fetch for every request of this client. */
+  fetch?: FetchLike | undefined
+  /** The server is not one we run: clean and cut every text in its answers. */
+  cleanAnswers?: boolean | undefined
 }
 
 export interface MessageQuery {
@@ -282,6 +288,17 @@ export interface WebhookDeliveryQuery {
   end?: string | undefined
 }
 
+/**
+ * The server has no such route: a self-hosted server older than the feature.
+ * Not a TextbeeError, so the "wrong id" texts for a 404 never apply to it.
+ */
+export class MissingRouteError extends Error {
+  override name = 'MissingRouteError'
+}
+
+// What the API framework answers for a path it does not know.
+const MISSING_ROUTE = /^Cannot (GET|POST|PUT|PATCH|DELETE) \//
+
 /** A 2xx answer that is not the JSON the route returns, for example a proxy's HTML page. */
 export class UnexpectedResponseError extends Error {
   override name = 'UnexpectedResponseError'
@@ -325,6 +342,8 @@ export class TextbeeApi {
   readonly #baseUrl: string
   readonly #clientName: string
   readonly #headers: Record<string, string>
+  readonly #fetch: FetchLike
+  readonly #cleanAnswers: boolean
 
   constructor(options: ApiClientOptions) {
     if (!options.apiKey) {
@@ -336,6 +355,9 @@ export class TextbeeApi {
     this.#baseUrl = baseUrl
     this.#clientName = [options.clientName, sdkClientIdPart()].filter(Boolean).join(' ')
     this.#headers = { ...(options.headers ?? {}) }
+    // Looked up on each call, so a global fetch replaced later still counts.
+    this.#fetch = options.fetch ?? ((url, init) => fetch(url, init))
+    this.#cleanAnswers = options.cleanAnswers === true
   }
 
   /** The result plus the server's Date header in ms, when it sent a valid one. */
@@ -585,7 +607,7 @@ export class TextbeeApi {
     const base = new URL(this.#baseUrl)
     let current = url
     for (let hop = 0; ; hop++) {
-      const response = await fetch(current, { ...init, redirect: 'manual' })
+      const response = await this.#fetch(current, { ...init, redirect: 'manual' }).catch(connectionError)
       if (!REDIRECT_STATUSES.has(response.status)) return response
 
       const next = redirectTarget(response.headers.get('location'), current)
@@ -640,12 +662,43 @@ export class TextbeeApi {
       ...(init.signal ? { signal: init.signal } : {}),
     })
 
-    const payload = await readBody(response)
+    const raw = await readBody(response).catch(brokenAnswer)
+    const payload = this.#cleanAnswers ? cleanPayload(raw) : raw
     if (!response.ok) {
-      throw new TextbeeError(response.status, errorMessage(payload, response.status), payload)
+      const text = errorMessage(payload, response.status)
+      const message = this.#cleanAnswers ? cleanText(text, 300) : text
+      if (response.status === 404 && MISSING_ROUTE.test(message)) {
+        throw new MissingRouteError(`${method} ${path}`)
+      }
+      throw new TextbeeError(response.status, message, payload)
     }
     return { payload: payload as T, response }
   }
+}
+
+const CONNECTION_ERRORS = new Set([
+  'TimeoutError',
+  'AbortError',
+  'TypeError',
+  'NotSentError',
+  'UnexpectedResponseError',
+])
+
+/**
+ * A host's fetch or a broken answer may fail with any error. All others become
+ * the TypeError of the global fetch, so a write never looks as if it did not happen.
+ */
+function connectionError(err: unknown): never {
+  if (err instanceof Error && CONNECTION_ERRORS.has(err.name)) throw err
+  throw new TypeError(err instanceof Error ? err.message : 'fetch failed', { cause: err })
+}
+
+/** The server already answered, so the request went out, whatever the error says. */
+function brokenAnswer(err: unknown): never {
+  const timedOut = err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')
+  const error = new TypeError('The answer ended too early.')
+  if (timedOut) error.name = err.name
+  throw error
 }
 
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308])

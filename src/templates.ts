@@ -173,7 +173,11 @@ function checkBody(body: string | undefined): string | undefined {
 }
 
 /** The errors textbee gives for a template write, as steps the agent can take. */
-function templateWriteError(err: unknown, name: string | undefined, templateId?: string): ToolResult | undefined {
+function templateWriteError(
+  err: unknown,
+  name: string | undefined,
+  templateId?: string,
+): ToolResult | undefined {
   if (!isTextbeeError(err)) return undefined
   const body =
     typeof err.body === 'object' && err.body !== null ? (err.body as Record<string, unknown>) : {}

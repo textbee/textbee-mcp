@@ -51,6 +51,9 @@ export interface SendDedupe {
   put(key: string, text: string): void
 }
 
+/** The part of fetch this package uses. */
+export type FetchLike = (url: URL, init: RequestInit) => Promise<Response>
+
 export interface BuildOptions {
   credentials: CredentialResolver
   logger?: Logger | undefined
@@ -81,6 +84,20 @@ export interface BuildOptions {
    * them. See CONNECTED_APP_EXCLUDED_TOOLS. Omit for stdio.
    */
   connectedApp?: boolean | undefined
+  /**
+   * Replaces the global fetch for every request to the textbee API. For a host
+   * that lets users name their own server and must check each connection.
+   * Redirects arrive as 3xx answers (`redirect: 'manual'`). An error
+   * named NotSentError means the request never went out. It must set its own
+   * timeout: installFetchTimeout covers only the global fetch. Omit for stdio.
+   */
+  fetch?: FetchLike | undefined
+  /**
+   * Set by a hosted server when this connection goes to the user's own textbee
+   * server. Error texts then point at the connection in the app, not at
+   * environment variables or the textbee cloud. Omit for stdio.
+   */
+  selfHostedConnection?: boolean | undefined
 }
 
 export interface ToolAnnotations {

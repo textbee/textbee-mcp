@@ -22,6 +22,41 @@ export function isTextbeeError(err: unknown): err is TextbeeError {
 interface ErrorContext {
   baseUrl: string
   logger: Logger
+  /** See BuildOptions.selfHostedConnection. */
+  selfHostedConnection?: boolean | undefined
+}
+
+const UPDATE_SERVER =
+  'Your textbee server does not have this feature yet. Update your textbee server to the ' +
+  'latest version, then try again.'
+
+const CLOUD_HOST = 'api.textbee.dev'
+
+function isCloud(baseUrl: string): boolean {
+  return URL.canParse(baseUrl) && new URL(baseUrl).hostname === CLOUD_HOST
+}
+
+// Node connection errors that come before anything is sent.
+const NOT_SENT_CODES = new Set([
+  'ECONNREFUSED',
+  'ENOTFOUND',
+  'EAI_AGAIN',
+  'EHOSTUNREACH',
+  'ENETUNREACH',
+  'UND_ERR_CONNECT_TIMEOUT',
+])
+
+/**
+ * Whether textbee may have done a write that failed: a timeout, a dropped
+ * connection, a server error or a 2xx with other data (a proxy's page) can come
+ * after it did. A 4xx means it did not, and so does a failed connect.
+ */
+export function mayHaveApplied(err: unknown): boolean {
+  if (isTextbeeError(err)) return err.status >= 500
+  if (!(err instanceof Error)) return false
+  const code = (err.cause as { code?: unknown } | undefined)?.code
+  if (typeof code === 'string' && NOT_SENT_CODES.has(code)) return false
+  return ['TimeoutError', 'AbortError', 'TypeError', 'UnexpectedResponseError'].includes(err.name)
 }
 
 export function errorResult(err: unknown, ctx: ErrorContext): ToolResult {
@@ -55,17 +90,37 @@ function describeError(err: unknown, rawCtx: ErrorContext): string {
     return describeApiError(err, ctx)
   }
 
+  if (err instanceof Error && err.name === 'MissingRouteError') {
+    return isCloud(ctx.baseUrl)
+      ? `textbee returned 404: the API has no ${err.message}.`
+      : `${UPDATE_SERVER} Missing: ${err.message}. If the server is up to date, check its address: ${ctx.baseUrl}.`
+  }
+
   if (err instanceof Error && err.name === 'UnexpectedResponseError') {
+    if (ctx.selfHostedConnection) {
+      return (
+        `Your textbee server answered with something other than the expected data: ${err.message} ` +
+        `Server: ${ctx.baseUrl}. Check that this address is the textbee API, and that the server is up to date.`
+      )
+    }
     return (
       `textbee answered with something other than the expected data: ${err.message} ` +
       `Base URL in use: ${ctx.baseUrl}. If self-hosting, check that TEXTBEE_BASE_URL points at the textbee API.`
     )
   }
 
+  // From a host's `fetch`: it refused or failed before the request went out.
+  if (err instanceof Error && err.name === 'NotSentError') {
+    return `Could not reach your textbee server. ${err.message} Server: ${ctx.baseUrl}. Nothing was sent.`
+  }
+
   if (err instanceof Error) {
     // AbortSignal.timeout rejects fetch with a DOMException named TimeoutError;
     // an explicit abort is named AbortError.
     if (err.name === 'TimeoutError' || err.name === 'AbortError') {
+      if (ctx.selfHostedConnection) {
+        return `Your textbee server did not answer in time. Server: ${ctx.baseUrl}. Check that it is running, then try again.`
+      }
       return (
         `The request to textbee timed out. The API may be slow or unreachable. ` +
         `Base URL in use: ${ctx.baseUrl}. Try again; raise TEXTBEE_TIMEOUT_MS if this keeps happening.`
@@ -74,6 +129,14 @@ function describeError(err: unknown, rawCtx: ErrorContext): string {
     // Global fetch wraps network failures in a TypeError. The SDK does not
     // wrap them further.
     if (err.name === 'TypeError') {
+      if (ctx.selfHostedConnection) {
+        // The name only: the message may hold the address of the server.
+        if (err.cause instanceof Error) ctx.logger.error('connection error:', err.cause.name)
+        return (
+          `Could not reach your textbee server. Server: ${ctx.baseUrl}. Check that it is running ` +
+          'and that its public https address works.'
+        )
+      }
       return (
         `Could not reach the textbee API. Base URL in use: ${ctx.baseUrl}. ` +
         `Check the network and, if self-hosting, that TEXTBEE_BASE_URL points at your instance.`
@@ -86,18 +149,6 @@ function describeError(err: unknown, rawCtx: ErrorContext): string {
     err instanceof Error ? (err.stack ?? err.message) : err,
   )
   return `Unexpected error: ${err instanceof Error ? err.message : String(err)}`
-}
-
-/**
- * True when a write may have gone through without a confirmation: a timeout, a
- * dropped connection, a 5xx, or a 2xx with another body. A 4xx means it did not.
- */
-export function mayHaveApplied(err: unknown): boolean {
-  if (isTextbeeError(err)) return err.status >= 500
-  return (
-    err instanceof Error &&
-    ['TimeoutError', 'AbortError', 'TypeError', 'UnexpectedResponseError'].includes(err.name)
-  )
 }
 
 /** A limit message from the API without its offer to buy a larger plan. A tool result states facts and does not sell. */
@@ -113,6 +164,15 @@ function describeApiError(err: TextbeeError, ctx: ErrorContext): string {
     typeof err.body === 'object' && err.body !== null
       ? (err.body as Record<string, unknown>)
       : {}
+
+  const who = ctx.selfHostedConnection ? 'Your textbee server' : 'textbee'
+
+  if (err.status === 401 && ctx.selfHostedConnection) {
+    return (
+      `Your textbee server rejected the API key (401). Server: ${ctx.baseUrl}. The key may be ` +
+      'revoked. Connect textbee again in your app with an active key.'
+    )
+  }
 
   if (err.status === 401) {
     return (
@@ -136,7 +196,9 @@ function describeApiError(err: TextbeeError, ctx: ErrorContext): string {
         parts.push(`Max recipients per send: ${body.bulkSendLimit}.`)
       }
       parts.push(
-        'Do not retry this send as it is: it fails again while this limit applies. get_plan_and_usage shows the limits and what is left.',
+        ctx.selfHostedConnection
+          ? 'Do not retry this send as it is. The limit is set on your own textbee server.'
+          : 'Do not retry this send as it is: it fails again while this limit applies. get_plan_and_usage shows the limits and what is left.',
       )
       return parts.join(' ')
     }
@@ -147,25 +209,25 @@ function describeApiError(err: TextbeeError, ctx: ErrorContext): string {
   }
 
   if (err.status === 404) {
-    return `textbee returned 404: ${err.message}. The id may be wrong, or it may belong to a different account.`
+    return `${who} returned 404: ${err.message}. The id may be wrong, or it may belong to a different account.`
   }
 
   if (err.status === 400) {
     if (err.message.includes('No enabled device found')) {
       return (
-        `${err.message} Call list_devices to see the account's phones, or enable one ` +
-        `in the textbee Android app or at https://textbee.dev/dashboard.`
+        `${err.message} Call list_devices to see the account's phones, or enable one in the ` +
+        `textbee Android app or ${ctx.selfHostedConnection ? 'in the dashboard of your textbee server' : 'at https://textbee.dev/dashboard'}.`
       )
     }
-    return `textbee rejected the request (400): ${withoutUpgradeOffer(err.message)}`
+    return `${who} rejected the request (400): ${withoutUpgradeOffer(err.message)}`
   }
 
   if (err.status >= 500) {
     return (
-      `The textbee API returned ${err.status}: ${err.message}. This is a server-side ` +
+      `${ctx.selfHostedConnection ? who : 'The textbee API'} returned ${err.status}: ${err.message}. This is a server-side ` +
       `problem; wait a moment and retry. Base URL in use: ${ctx.baseUrl}.`
     )
   }
 
-  return `textbee API error (${err.status}): ${withoutUpgradeOffer(err.message)}`
+  return `${ctx.selfHostedConnection ? `${who} answered with an error` : 'textbee API error'} (${err.status}): ${withoutUpgradeOffer(err.message)}`
 }

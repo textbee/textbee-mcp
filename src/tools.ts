@@ -1,10 +1,10 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { countSmsSegments } from '@textbee/sdk'
 import { z } from 'zod'
-import { TextbeeApi } from './api.js'
+import { MissingRouteError, TextbeeApi } from './api.js'
 import type { CallEnv } from './call-env.js'
 import { TIME_INPUT_FORMAT, inputError, isoSeconds, parseIsoTime, timeInputError } from './call-env.js'
-import { TEXTBEE_DEFAULT_BASE_URL, VERSION, stderrLogger } from './config.js'
+import { TEXTBEE_DEFAULT_BASE_URL, VERSION, normalizeBaseUrl, stderrLogger } from './config.js'
 import {
   GET_CONVERSATION_DESCRIPTION,
   getConversation,
@@ -41,7 +41,8 @@ import {
 import { sendDedupeKey } from './dedupe.js'
 import { MAX_WAIT_RECIPIENTS, describeWait, waitForPhone } from './send-wait.js'
 import { OPTIONAL_TRUNK_ZERO } from './number-match.js'
-import { errorResult, isTextbeeError, mayHaveApplied } from './errors.js'
+import { capResult } from './clean.js'
+import { displayBaseUrl, errorResult, isTextbeeError, mayHaveApplied } from './errors.js'
 import { formatDevices, formatMessages } from './format.js'
 import {
   GET_MESSAGE_STATUS_DESCRIPTION,
@@ -406,13 +407,26 @@ function allToolDefinitions(opts: BuildOptions): TextbeeToolDefinition[] {
         const creds = await opts.credentials(ctx)
         baseUrl = creds.baseUrl
         const options = clientOptions(creds.apiKey, creds.baseUrl, opts.clientName)
-        const api = new TextbeeApi({ ...options, headers: requestHeaders })
-        return await body(
-          { api, apiKey: creds.apiKey, baseUrl, logger, signal: ctx?.signal },
+        const api = new TextbeeApi({
+          ...options,
+          headers: requestHeaders,
+          fetch: opts.fetch,
+          cleanAnswers: opts.selfHostedConnection,
+        })
+        const result = await body(
+          {
+            api,
+            apiKey: creds.apiKey,
+            baseUrl,
+            logger,
+            signal: ctx?.signal,
+            selfHostedConnection: opts.selfHostedConnection,
+          },
           input,
         )
+        return opts.selfHostedConnection ? capResult(result) : result
       } catch (err) {
-        return errorResult(err, { baseUrl, logger })
+        return errorResult(err, { baseUrl, logger, selfHostedConnection: opts.selfHostedConnection })
       }
     }
   }
@@ -467,7 +481,11 @@ function allToolDefinitions(opts: BuildOptions): TextbeeToolDefinition[] {
     const deviceId = input.device_id?.trim() || undefined
 
     const dedupeKey = opts.sendDedupe
-      ? sendDedupeKey(env.apiKey, dedupeText(input.message, templateId, input), recipients)
+      ? sendDedupeKey(
+          `${normalizeBaseUrl(env.baseUrl)} ${env.apiKey}`,
+          dedupeText(input.message, templateId, input),
+          recipients,
+        )
       : undefined
     if (opts.sendDedupe && dedupeKey) {
       const earlier = opts.sendDedupe.check(dedupeKey)
@@ -490,7 +508,7 @@ function allToolDefinitions(opts: BuildOptions): TextbeeToolDefinition[] {
     const localTime = Date.now()
     // No abort signal: a send cut off midway may still go out, and the agent
     // would then not know it.
-    const sent = await env.api.sendSms({
+    const body = {
       ...(templateId !== undefined
         ? {
             templateId,
@@ -508,6 +526,16 @@ function allToolDefinitions(opts: BuildOptions): TextbeeToolDefinition[] {
           ? { simSubscriptionId: input.sim_subscription_id }
           : {}),
       ...(input.scheduled_at !== undefined ? { scheduledAt: input.scheduled_at } : {}),
+    }
+    const sent = await env.api.sendSms(body).catch(async (err: unknown) => {
+      // A server older than templates ignores templateId and asks for the text. A
+      // current one gives the same answer when the template renders empty.
+      if (templateId !== undefined && isTextbeeError(err) && err.status === 400 && /cannot be blank/i.test(err.message)) {
+        await env.api.listTemplates({ limit: 1 }, env.signal).catch((probe: unknown) => {
+          if (probe instanceof MissingRouteError) throw probe
+        })
+      }
+      throw err
     })
     const result = (sent.data ?? {}) as Record<string, unknown>
     // The earlier of this machine's clock (before the call) and the server's
@@ -600,8 +628,8 @@ function allToolDefinitions(opts: BuildOptions): TextbeeToolDefinition[] {
     } catch (err) {
       if (!mayHaveApplied(err)) throw err
       const cause = isTextbeeError(err)
-        ? `textbee answered ${err.status} before it confirmed this send.`
-        : `The connection to textbee ended before it confirmed this send. Base URL in use: ${env.baseUrl}.`
+        ? `${env.selfHostedConnection ? 'Your textbee server' : 'textbee'} answered ${err.status} before it confirmed this send.`
+        : `The connection to ${env.selfHostedConnection ? 'your textbee server' : 'textbee'} ended before it confirmed this send. Base URL in use: ${displayBaseUrl(env.baseUrl)}.`
       return inputError(
         `${cause} The message may still go out. get_messages with direction "sent" shows if it ` +
           'did. A second send_sms can send it twice.',
