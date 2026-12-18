@@ -41,7 +41,7 @@ import {
 import { sendDedupeKey } from './dedupe.js'
 import { MAX_WAIT_RECIPIENTS, describeWait, waitForPhone } from './send-wait.js'
 import { OPTIONAL_TRUNK_ZERO } from './number-match.js'
-import { errorResult, isTextbeeError } from './errors.js'
+import { errorResult, isTextbeeError, mayHaveApplied } from './errors.js'
 import { formatDevices, formatMessages } from './format.js'
 import {
   GET_MESSAGE_STATUS_DESCRIPTION,
@@ -503,6 +503,7 @@ function allToolDefinitions(opts: BuildOptions): TextbeeToolDefinition[] {
           : {}),
       ...(input.scheduled_at !== undefined ? { scheduledAt: input.scheduled_at } : {}),
     }
+    let lost = 'textbee did not confirm this send.'
     const sent = await env.api.sendSms(body).catch(async (err: unknown) => {
       // A server older than templates ignores templateId and asks for the text. A
       // current one gives the same answer when the template renders empty.
@@ -511,8 +512,25 @@ function allToolDefinitions(opts: BuildOptions): TextbeeToolDefinition[] {
           if (probe instanceof MissingRouteError) throw probe
         })
       }
+      if (mayHaveApplied(err)) {
+        if (isTextbeeError(err)) lost = `textbee answered ${err.status}: ${err.message}.`
+        return undefined
+      }
       throw err
     })
+    if (!sent) {
+      return {
+        isError: true,
+        content: [
+          {
+            type: 'text',
+            text:
+              `${lost} So this send could not be confirmed. ` +
+              'It may still go out. Check get_messages direction="sent" before you send again.',
+          },
+        ],
+      }
+    }
     const result = (sent.data ?? {}) as Record<string, unknown>
     // The earlier of this machine's clock (before the call) and the server's
     // clock, moved back 2 s, so a reply that arrives at once is still at or

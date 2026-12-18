@@ -5,6 +5,7 @@
 - A self-hosted server that is older than a tool now gets a clear answer: "Your textbee server does not have this feature yet. Update your textbee server to the latest version, then try again." Before, some tools said that the id was wrong. `get_plan_and_usage` now returns this as an error.
 - New `fetch` build option: a host can check and make the requests itself.
 - New `selfHostedConnection` build option: error texts name the connection in the app, not environment variables or the textbee cloud.
+- When `send_sms` gets no clear answer (a timeout, a dropped connection, a server error), it tells the agent to check the sent messages before it sends again. Before, some answers said to try again, which could send the SMS twice.
 - The duplicate-send check counts the same send on two servers as two sends.
 
 ## 0.6.2 (2026-12-18)

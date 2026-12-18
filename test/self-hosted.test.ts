@@ -180,6 +180,35 @@ describe('selfHostedConnection error texts', () => {
   })
 })
 
+describe('a send without an answer', () => {
+  const send = (fetch: NonNullable<BuildOptions['fetch']>) =>
+    run('send_sms', { message: 'hi', recipients: ['+15550100123'] }, { fetch, selfHostedConnection: true })
+
+  it.each<[string, NonNullable<BuildOptions['fetch']>]>([
+    ['a timeout', async () => { throw new DOMException('slow', 'TimeoutError') }],
+    ['a dropped connection', async () => { throw new TypeError('fetch failed') }],
+    ['a server error', async () => json(502, { message: 'Bad gateway' })],
+    ['a page', async () => new Response('<html>')],
+  ])('after %s tells the agent to check first', async (_name, fetch) => {
+    const res = await send(fetch)
+    expect(res.isError).toBe(true)
+    expect(text(res)).toContain('Check get_messages direction="sent" before you send again')
+  })
+
+  it('says so when nothing was sent', async () => {
+    const refused = async () => {
+      throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED' } })
+    }
+    expect(text(await send(refused))).toContain('Could not reach your textbee server')
+    const blocked = async () => {
+      throw Object.assign(new Error('The address is not public.'), { name: 'NotSentError' })
+    }
+    const out = text(await send(blocked))
+    expect(out).toContain('The address is not public.')
+    expect(out).toContain('Nothing was sent')
+  })
+})
+
 it('does not treat the same send on two servers as a duplicate', async () => {
   const sendDedupe = createMemorySendDedupe()
   const fetch = vi.fn(async () => json(201, { data: { successCount: 1, failureCount: 0 } }))

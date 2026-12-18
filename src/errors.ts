@@ -36,6 +36,29 @@ function isCloud(baseUrl: string): boolean {
   return URL.canParse(baseUrl) && new URL(baseUrl).hostname === CLOUD_HOST
 }
 
+// Node connection errors that come before anything is sent.
+const NOT_SENT_CODES = new Set([
+  'ECONNREFUSED',
+  'ENOTFOUND',
+  'EAI_AGAIN',
+  'EHOSTUNREACH',
+  'ENETUNREACH',
+  'UND_ERR_CONNECT_TIMEOUT',
+])
+
+/**
+ * Whether textbee may have done a write that failed: a timeout, a dropped
+ * connection, a server error or a 2xx with other data (a proxy's page) can come
+ * after it did. A 4xx means it did not, and so does a failed connect.
+ */
+export function mayHaveApplied(err: unknown): boolean {
+  if (isTextbeeError(err)) return err.status >= 500
+  if (!(err instanceof Error)) return false
+  const code = (err.cause as { code?: unknown } | undefined)?.code
+  if (typeof code === 'string' && NOT_SENT_CODES.has(code)) return false
+  return ['TimeoutError', 'AbortError', 'TypeError', 'UnexpectedResponseError'].includes(err.name)
+}
+
 export function errorResult(err: unknown, ctx: ErrorContext): ToolResult {
   return {
     isError: true,
@@ -84,6 +107,11 @@ function describeError(err: unknown, rawCtx: ErrorContext): string {
       `textbee answered with something other than the expected data: ${err.message} ` +
       `Base URL in use: ${ctx.baseUrl}. If self-hosting, check that TEXTBEE_BASE_URL points at the textbee API.`
     )
+  }
+
+  // From a host's `fetch`: it refused or failed before the request went out.
+  if (err instanceof Error && err.name === 'NotSentError') {
+    return `Could not reach your textbee server. ${err.message} Server: ${ctx.baseUrl}. Nothing was sent.`
   }
 
   if (err instanceof Error) {
