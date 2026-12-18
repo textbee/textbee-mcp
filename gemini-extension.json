@@ -1,0 +1,10 @@
+{
+  "name": "textbee",
+  "version": "1.0.0",
+  "description": "Send and read SMS from your own phone number, through an Android phone you own.",
+  "mcpServers": {
+    "textbee": {
+      "httpUrl": "https://mcp.textbee.dev/mcp"
+    }
+  }
+}

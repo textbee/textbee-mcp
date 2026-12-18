@@ -234,7 +234,7 @@ describe('a send without an answer', () => {
   ])('after %s tells the agent to check first', async (_name, fetch) => {
     const res = await send(fetch)
     expect(res.isError).toBe(true)
-    expect(text(res)).toContain('Check get_messages direction="sent" before you send again')
+    expect(text(res)).toMatch(/It may still go out|The message may still go out/)
   })
 
   it('says so when nothing was sent', async () => {

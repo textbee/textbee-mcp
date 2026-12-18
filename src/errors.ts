@@ -149,6 +149,14 @@ function describeError(err: unknown, rawCtx: ErrorContext): string {
   return `Unexpected error: ${err instanceof Error ? err.message : String(err)}`
 }
 
+/** A limit message from the API without its offer to buy a larger plan. A tool result states facts and does not sell. */
+export function withoutUpgradeOffer(message: string): string {
+  return message
+    .replace(/, upgrade your plan, or /g, ', or ')
+    .replace(/\bupgrade your plan or /g, '')
+    .replace(/,? or upgrade your plan(?: at https?:\/\/\S+?| to [^.]*)?(?=\.?(?:\s|$))/g, '')
+}
+
 function describeApiError(err: TextbeeError, ctx: ErrorContext): string {
   const body =
     typeof err.body === 'object' && err.body !== null
@@ -175,7 +183,7 @@ function describeApiError(err: TextbeeError, ctx: ErrorContext): string {
     // The plan quota carries hasReachedLimit plus the numeric limits; the
     // separate IP throttle carries neither.
     if (body.hasReachedLimit === true) {
-      const parts: string[] = [`textbee plan limit reached: ${err.message}`]
+      const parts: string[] = [`textbee plan limit reached: ${withoutUpgradeOffer(err.message)}`]
       if (typeof body.dailyRemaining === 'number' && typeof body.dailyLimit === 'number') {
         parts.push(`Remaining today: ${body.dailyRemaining} of ${body.dailyLimit}.`)
       }
@@ -187,8 +195,8 @@ function describeApiError(err: TextbeeError, ctx: ErrorContext): string {
       }
       parts.push(
         ctx.selfHostedConnection
-          ? 'Do not retry this send automatically. The limit is set on your own textbee server.'
-          : 'Do not retry this send automatically. The user can upgrade at https://textbee.dev/#pricing or wait for the window to reset.',
+          ? 'Do not retry this send as it is. The limit is set on your own textbee server.'
+          : 'Do not retry this send as it is: it fails again while this limit applies. get_plan_and_usage shows the limits and what is left.',
       )
       return parts.join(' ')
     }
@@ -209,7 +217,7 @@ function describeApiError(err: TextbeeError, ctx: ErrorContext): string {
         `textbee Android app or ${ctx.selfHostedConnection ? 'in the dashboard of your textbee server' : 'at https://textbee.dev/dashboard'}.`
       )
     }
-    return `${who} rejected the request (400): ${err.message}`
+    return `${who} rejected the request (400): ${withoutUpgradeOffer(err.message)}`
   }
 
   if (err.status >= 500) {
@@ -219,5 +227,5 @@ function describeApiError(err: TextbeeError, ctx: ErrorContext): string {
     )
   }
 
-  return `${who} answered with an error (${err.status}): ${err.message}`
+  return `${who} answered with an error (${err.status}): ${withoutUpgradeOffer(err.message)}`
 }

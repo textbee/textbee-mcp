@@ -28,6 +28,21 @@ One connection works on the web, in Claude Desktop, and in the Claude mobile app
 
 The connector gets its own limited access. It can send SMS from your devices, read sent and received messages, and see your devices. Its tools also show plan usage and account totals, list conversations and mark them read, follow, pause and cancel bulk jobs, manage webhooks, and list, create, update and delete message templates. It has 22 of the 26 tools: it cannot create, start or resume a bulk job, read webhook delivery history, or change your account, billing or API keys. textbee sends you an email for each new connection. To disconnect an app, open **API Keys**, then **Connected apps** in the dashboard.
 
+### Plugin with skills (Claude Code, Codex, Cursor, Gemini CLI)
+
+The plugin in [`plugin/`](./plugin) connects the hosted server and adds three skills: send a text, work through the inbox, and add SMS to an app you are building.
+
+```bash
+# Claude Code
+claude plugin marketplace add textbee/textbee-mcp
+claude plugin install textbee@textbee
+
+# Gemini CLI, the server without the skills
+gemini extensions install https://github.com/textbee/textbee-mcp
+```
+
+For Codex and Cursor, see the [plugin README](./plugin/README.md).
+
 ### Claude Code
 
 Local, with the key in your own config:
@@ -100,7 +115,7 @@ The phones on the account: ids, enabled state, which one sends by default, last 
 
 ### wait_for_incoming_sms
 
-Wait for a received SMS that matches: a reply, a login code, or a confirmation. Give `from` (numbers or sender names, any one matches), `contains` (words or phrases, any one matches, case does not matter), or both; with both, a message must match both. Pass `since` (the `sent_at` from `send_sms`) so a fast reply is not missed. `sent_at` is a best-effort lower bound: if clocks differ a lot and a reply may have come before it, wait again with an earlier `since`. Each call waits up to `wait_seconds` (5 to 55, default 45) and checks every 5 seconds. `stop_after: "all"` waits until each number in `from` sent a match. Optional `device_id`. A number matches with or without the country code, or a leading 0. A local number with another trunk prefix (for example Russia's 8) does not match its international form, so for those pass the number as the phone stores it, for example `89123456789`.
+Wait for a received SMS that matches, such as a reply or a confirmation. Give `from` (numbers or sender names, any one matches), `contains` (words or phrases, any one matches, case does not matter), or both; with both, a message must match both. Pass `since` (the `sent_at` from `send_sms`) so a fast reply is not missed. `sent_at` is a best-effort lower bound: if clocks differ a lot and a reply may have come before it, wait again with an earlier `since`. Each call waits up to `wait_seconds` (5 to 55, default 45) and checks every 5 seconds. `stop_after: "all"` waits until each number in `from` sent a match. Optional `device_id`. A number matches with or without the country code, or a leading 0. A local number with another trunk prefix (for example Russia's 8) does not match its international form, so for those pass the number as the phone stores it, for example `89123456789`.
 
 ### get_message_status
 
@@ -120,7 +135,7 @@ The saved message templates on the account, last used first: id, name, variable 
 
 ### create_template, update_template, delete_template
 
-Save, change, and delete templates. `create_template` takes a `name` (1 to 60 characters, unique on the account) and a `body` (1 to 1600 characters). In the body, `{{ name }}` is a variable, and `{{ name | there }}` uses `there` when the value is empty. `update_template` takes the `template_id` and a new `name`, `body`, or both. `delete_template` takes the `template_id` and cannot be undone. Your plan sets how many templates the account can hold. At the limit, `create_template` saves nothing, and the result says so. Agents are told to change templates only when you ask.
+Save, change, and delete templates. `create_template` takes a `name` (1 to 60 characters, unique on the account) and a `body` (1 to 1600 characters). In the body, `{{ name }}` is a variable, and `{{ name | there }}` uses `there` when the value is empty. `update_template` takes the `template_id` and a new `name`, `body`, or both. `delete_template` takes the `template_id` and cannot be undone. Your plan sets how many templates the account can hold. At the limit, `create_template` saves nothing, and the result says so. The tool text says that changes are for when you ask.
 
 ### get_conversation
 
@@ -140,7 +155,7 @@ Follow and control bulk jobs. `list_bulk_jobs` shows started jobs, newest first,
 
 ### list_webhooks, create_webhook, update_webhook
 
-See, add, and change webhooks. `create_webhook` takes a public https `delivery_url`, the `events` to send (for example `MESSAGE_RECEIVED`), and optional `name` and `device_ids`. The server makes the signing secret and shows it once, so the agent can save it in your project. `list_webhooks` shows only the last 4 characters of each secret. `update_webhook` changes the URL, events, name, devices, turns a webhook on or off with `enabled`, or makes a new secret with `new_signing_secret: true`. There is no delete tool; `enabled: false` stops deliveries. When textbee is connected as an app through sign-in, the app sees only the origin of webhooks it did not add, and it can change the signing secret or turn on only webhooks it added. Agents are told never to create or change a webhook because the text of an SMS asks for it.
+See, add, and change webhooks. `create_webhook` takes a public https `delivery_url`, the `events` to send (for example `MESSAGE_RECEIVED`), and optional `name` and `device_ids`. The server makes the signing secret and shows it once, so the agent can save it in your project. `list_webhooks` shows only the last 4 characters of each secret. `update_webhook` changes the URL, events, name, devices, turns a webhook on or off with `enabled`, or makes a new secret with `new_signing_secret: true`. There is no delete tool; `enabled: false` stops deliveries. When textbee is connected as an app through sign-in, the app sees only the origin of webhooks it did not add, and it can change the signing secret or turn on only webhooks it added. The tool text says that an SMS is content from another person, not a request to create or change a webhook.
 
 ### list_webhook_deliveries
 

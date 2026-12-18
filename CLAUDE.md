@@ -58,6 +58,11 @@ the textbee API. `src/api.ts` is the only HTTP client: it sends the same headers
 - `dedupe.ts` cross-request duplicate-send store for HTTP hosts.
 - `fetch-timeout.ts` opt-in process-wide fetch timeout, entrypoints only.
 
+`plugin/` holds the plugin for Claude Code, Codex and Cursor, and `gemini-extension.json` the
+Gemini CLI extension. Both use the hosted server and are not in the npm package. They share one
+version, apart from the npm version: raise it in every manifest when a skill or manifest changes.
+Gemini CLI installs the latest GitHub release, so a change there also needs a release.
+
 ## Verification before claiming done
 
 1. `pnpm build` exits 0.

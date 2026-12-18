@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "textbee": {
+      "type": "http",
+      "url": "https://mcp.textbee.dev/mcp"
+    }
+  }
+}
