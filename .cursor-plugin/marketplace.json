@@ -1,0 +1,14 @@
+{
+  "name": "textbee",
+  "owner": {
+    "name": "textbee",
+    "email": "support@textbee.dev"
+  },
+  "plugins": [
+    {
+      "name": "textbee",
+      "source": "plugin",
+      "description": "Send and read SMS from your own phone number, through an Android phone you own."
+    }
+  ]
+}

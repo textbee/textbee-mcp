@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.3 (2026-12-18)
+
+- Every tool sets `readOnlyHint`, `destructiveHint`, `idempotentHint` and `openWorldHint`. Reads stay inside the account. `send_sms`, `start_bulk_job` and `resume_bulk_job` are marked destructive, because a sent SMS cannot be taken back, so some apps ask before they run.
+- `get_plan_and_usage` shows the plan, limits and usage without the price. Limit messages say what the limit is, and no longer suggest an upgrade.
+- When `send_sms` times out or gets a server error, the result says that the message may still go out and how to check. Before, it said to try again, which could send the message twice.
+- Tool descriptions state more of what a tool does and what follows from it, and fewer orders to the agent.
+- New plugin for Claude Code, Codex and Cursor, and an extension for Gemini CLI, in this repository. They connect the hosted server. The plugin adds the skills `send-sms`, `sms-inbox` and `add-sms-to-app`. It is not part of the npm package.
+
 ## 0.6.2 (2026-12-18)
 
 - The MCP Registry entry lists the hosted server, `https://mcp.textbee.dev/mcp`, next to the npm package. Apps that read the registry can offer the hosted server with sign-in. The tools do not change.

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CONNECTED_APP_EXCLUDED_TOOLS, buildToolDefinitions, clientOptions } from '../src/tools.js'
 import { VERSION } from '../src/config.js'
 import { createMemorySendDedupe } from '../src/dedupe.js'
+import { withoutUpgradeOffer } from '../src/errors.js'
 import { staticCredentials } from '../src/credentials.js'
 import type { BuildOptions, ToolResult } from '../src/types.js'
 
@@ -93,10 +94,43 @@ describe('tool surface', () => {
     }
   })
 
-  it('marks the reads read-only and the send not', () => {
-    expect(tool('get_messages').annotations.readOnlyHint).toBe(true)
-    expect(tool('list_devices').annotations.readOnlyHint).toBe(true)
-    expect(tool('send_sms').annotations.readOnlyHint).toBe(false)
+  it('sets every hint on every tool', () => {
+    const hints = Object.fromEntries(
+      buildToolDefinitions(buildOptions()).map((t) => {
+        const a = t.annotations
+        return [t.name, [a.readOnlyHint, a.destructiveHint, a.idempotentHint, a.openWorldHint]]
+      }),
+    )
+    // read only, destructive, idempotent, reaches outside the account
+    const read = [true, false, true, false]
+    expect(hints).toEqual({
+      send_sms: [false, true, false, true],
+      get_messages: read,
+      list_devices: read,
+      wait_for_incoming_sms: read,
+      get_message_status: read,
+      get_plan_and_usage: read,
+      get_account_stats: read,
+      list_webhooks: read,
+      create_webhook: [false, true, false, true],
+      update_webhook: [false, true, false, true],
+      list_webhook_deliveries: read,
+      list_templates: read,
+      create_template: [false, false, false, false],
+      update_template: [false, true, true, false],
+      delete_template: [false, true, true, false],
+      get_conversation: read,
+      list_conversations: read,
+      count_unread_conversations: read,
+      mark_conversation_read: [false, false, true, false],
+      create_bulk_job: [false, false, false, false],
+      start_bulk_job: [false, true, false, true],
+      list_bulk_jobs: read,
+      get_bulk_job: read,
+      pause_bulk_job: [false, false, true, false],
+      resume_bulk_job: [false, true, false, true],
+      cancel_bulk_job: [false, true, true, false],
+    })
   })
 
   it('never names an unregistered tool in send_sms output text', async () => {
@@ -369,6 +403,7 @@ describe('error mapping', () => {
     expect(resultText(quota)).toContain('plan limit reached')
     expect(resultText(quota)).toContain('0 of 50')
     expect(resultText(quota)).toContain('Do not retry')
+    expect(resultText(quota)).not.toMatch(/upgrade|pricing/i)
 
     fetchMock.mockResolvedValueOnce(
       jsonResponse(429, { statusCode: 429, message: 'ThrottlerException: Too Many Requests' }),
@@ -379,6 +414,46 @@ describe('error mapping', () => {
     )
     expect(resultText(throttle)).toContain('request-rate throttle')
     expect(resultText(throttle)).not.toContain('plan limit reached')
+  })
+
+  it.each([
+    ['a timeout', () => fetchMock.mockRejectedValue(new DOMException('timed out', 'TimeoutError'))],
+    ['a dropped connection', () => fetchMock.mockRejectedValue(new TypeError('fetch failed'))],
+    ['a server error', () => fetchMock.mockResolvedValue(jsonResponse(502, { message: 'Bad Gateway' }))],
+  ])('says a send may still go out after %s', async (_name, fail) => {
+    fail()
+    const result = await tool('send_sms').handler(
+      { message: 'hi', recipients: ['+15550100123'] },
+      {},
+    )
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(result.isError).toBe(true)
+    expect(resultText(result)).toContain('The message may still go out.')
+    expect(resultText(result)).toContain('get_messages with direction "sent"')
+    expect(resultText(result)).not.toMatch(/try again|retry/i)
+  })
+
+  it.each([
+    [
+      'Sending starts again at midnight UTC, or upgrade your plan to keep sending now.',
+      'Sending starts again at midnight UTC.',
+    ],
+    ['Split it into smaller batches or upgrade your plan.', 'Split it into smaller batches.'],
+    [
+      'Delete one, upgrade your plan, or contact support@textbee.dev for a higher limit.',
+      'Delete one, or contact support@textbee.dev for a higher limit.',
+    ],
+    [
+      'To add one, upgrade your plan or contact support@textbee.dev for a higher limit.',
+      'To add one, contact support@textbee.dev for a higher limit.',
+    ],
+    [
+      'Disable or delete another device, or upgrade your plan at https://textbee.dev/pricing',
+      'Disable or delete another device',
+    ],
+    ['Daily SMS limit reached', 'Daily SMS limit reached'],
+  ])('drops the upgrade offer from "%s"', (message, expected) => {
+    expect(withoutUpgradeOffer(message)).toBe(expected)
   })
 
   it('reports a missing API key with setup guidance and no network call', async () => {
