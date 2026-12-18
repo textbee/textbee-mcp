@@ -88,6 +88,18 @@ function describeError(err: unknown, rawCtx: ErrorContext): string {
   return `Unexpected error: ${err instanceof Error ? err.message : String(err)}`
 }
 
+/**
+ * True when a write may have gone through without a confirmation: a timeout, a
+ * dropped connection, a 5xx, or a 2xx with another body. A 4xx means it did not.
+ */
+export function mayHaveApplied(err: unknown): boolean {
+  if (isTextbeeError(err)) return err.status >= 500
+  return (
+    err instanceof Error &&
+    ['TimeoutError', 'AbortError', 'TypeError', 'UnexpectedResponseError'].includes(err.name)
+  )
+}
+
 /** A limit message from the API without its offer to buy a larger plan. A tool result states facts and does not sell. */
 export function withoutUpgradeOffer(message: string): string {
   return message
@@ -124,7 +136,7 @@ function describeApiError(err: TextbeeError, ctx: ErrorContext): string {
         parts.push(`Max recipients per send: ${body.bulkSendLimit}.`)
       }
       parts.push(
-        'Do not retry this send now: it fails the same way until the limit resets. get_plan_and_usage shows the limits and the reset date.',
+        'Do not retry this send as it is: it fails again while this limit applies. get_plan_and_usage shows the limits and what is left.',
       )
       return parts.join(' ')
     }

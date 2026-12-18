@@ -129,7 +129,7 @@ describe('tool surface', () => {
       get_bulk_job: read,
       pause_bulk_job: [false, false, true, false],
       resume_bulk_job: [false, true, false, true],
-      cancel_bulk_job: [false, true, false, false],
+      cancel_bulk_job: [false, true, true, false],
     })
   })
 
@@ -414,6 +414,23 @@ describe('error mapping', () => {
     )
     expect(resultText(throttle)).toContain('request-rate throttle')
     expect(resultText(throttle)).not.toContain('plan limit reached')
+  })
+
+  it.each([
+    ['a timeout', () => fetchMock.mockRejectedValue(new DOMException('timed out', 'TimeoutError'))],
+    ['a dropped connection', () => fetchMock.mockRejectedValue(new TypeError('fetch failed'))],
+    ['a server error', () => fetchMock.mockResolvedValue(jsonResponse(502, { message: 'Bad Gateway' }))],
+  ])('says a send may still go out after %s', async (_name, fail) => {
+    fail()
+    const result = await tool('send_sms').handler(
+      { message: 'hi', recipients: ['+15550100123'] },
+      {},
+    )
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(result.isError).toBe(true)
+    expect(resultText(result)).toContain('The message may still go out.')
+    expect(resultText(result)).toContain('get_messages with direction "sent"')
+    expect(resultText(result)).not.toMatch(/try again|retry/i)
   })
 
   it.each([

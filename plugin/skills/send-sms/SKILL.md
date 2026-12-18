@@ -19,7 +19,7 @@ textbee sends SMS through an Android phone the user owns, from the user's own nu
 
 | The user wants | Do this |
 |---|---|
-| Send later | Pass `scheduled_at` with a date, a time and a UTC offset, such as `2026-12-20T09:00:00+01:00`. Ask for the time zone if it is not clear. |
+| Send later | Pass `scheduled_at` with a date, a time and a UTC offset, such as `2026-12-20T09:00:00+01:00`, up to 72 hours ahead. Ask for the time zone if it is not clear. |
 | A saved text | Find it with `list_templates`. Pass `template_id` and a value for each variable in `variables`, with `strict_variables: true` so no gap goes out. |
 | The second SIM | Pass `sim_number: 2`. |
 | A certain phone | Get the id from `list_devices` and pass `device_id`. |

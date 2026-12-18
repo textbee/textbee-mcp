@@ -24,13 +24,25 @@ claude plugin marketplace add textbee/textbee-mcp
 claude plugin install textbee@textbee
 ```
 
-Gemini CLI (the MCP server without the skills):
+Then run `/mcp`, select textbee and choose **Authenticate**.
+
+Codex:
+
+```bash
+codex plugin marketplace add textbee/textbee-mcp
+```
+
+Then open `/plugins` in Codex, install textbee, and start a new session.
+
+Cursor: copy the `plugin` folder of this repository to `~/.cursor/plugins/local/textbee`, then run **Developer: Reload Window**.
+
+Gemini CLI (the MCP server without the skills, it asks you to sign in on the first connect):
 
 ```bash
 gemini extensions install https://github.com/textbee/textbee-mcp
 ```
 
-The first time you use a tool, your app opens textbee in the browser. Sign in and click **Allow**. No API key is needed.
+To sign in, your app opens textbee in the browser. Sign in there and click **Allow**. No API key is needed.
 
 ## Try it
 
@@ -40,7 +52,7 @@ The first time you use a tool, your app opens textbee in the browser. Sign in an
 
 ## What the app can do
 
-A connected app can send SMS, read sent and received messages, see your devices and usage, and manage templates and webhooks. It cannot change your account, billing or API keys. To disconnect, open **API Keys**, then **Connected apps** in the dashboard.
+A connected app can send SMS, read sent and received messages, see your devices and usage, and manage templates and webhooks. It cannot change your account, billing or API keys. To disconnect, open **API Keys**, then **Connected apps** in the dashboard. Webhooks that the app added keep running until you delete them under **Webhooks**.
 
 Messages go through textbee to your phone, and your carrier sends them. Text only people who expect to hear from you.
 

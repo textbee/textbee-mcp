@@ -239,7 +239,7 @@ describe('wait_for_incoming_sms', () => {
       [
         'No matching SMS after 45 s (2 min 39 s since 2026-12-07T10:12:06Z).',
         'Next: call wait_for_incoming_sms again with since="2026-12-07T10:12:06Z" to keep ' +
-          'waiting, send the message again with send_sms, or ask the user what to do.',
+          'waiting, check the send with get_message_status, or ask the user what to do.',
       ].join('\n'),
     )
   })

@@ -15,9 +15,9 @@ textbee is an open-source SMS gateway. It sends and receives through an Android 
 
 ## Send
 
-JavaScript or TypeScript (`npm install @textbee/sdk`):
+JavaScript (`npm install @textbee/sdk`):
 
-```ts
+```js
 import { Textbee } from '@textbee/sdk'
 
 const textbee = new Textbee({ apiKey: process.env.TEXTBEE_API_KEY })
@@ -57,7 +57,7 @@ curl -X POST https://api.textbee.dev/api/v1/gateway/send-sms \
 - Set an idempotency key on every send that can be retried. The same key with the same request sends once in 24 hours.
 - Send from a background job, not inside a page request.
 - On HTTP 429 with `hasReachedLimit: true`, do not retry. Without it, wait and try again.
-- Use `scheduledAt` (`scheduled_at` in Python) to send later.
+- Use `scheduledAt` (`scheduled_at` in Python) to send up to 72 hours later. For a longer wait, keep the job in your own scheduler.
 
 ## Receive
 
@@ -65,7 +65,7 @@ curl -X POST https://api.textbee.dev/api/v1/gateway/send-sms \
 2. Store the signing secret in `TEXTBEE_WEBHOOK_SECRET`.
 3. Check the signature on the raw body, before any JSON parsing:
 
-```ts
+```js
 import express from 'express'
 import { verifyWebhookRequest } from '@textbee/sdk'
 

@@ -41,7 +41,7 @@ claude plugin install textbee@textbee
 gemini extensions install https://github.com/textbee/textbee-mcp
 ```
 
-Codex and Cursor read the same repository through `.agents/plugins/marketplace.json` and `.cursor-plugin/marketplace.json`.
+For Codex and Cursor, see the [plugin README](./plugin/README.md).
 
 ### Claude Code
 

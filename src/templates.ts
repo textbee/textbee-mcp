@@ -125,8 +125,8 @@ export const UPDATE_TEMPLATE_DESCRIPTION =
   TEMPLATE_RULE
 
 export const DELETE_TEMPLATE_DESCRIPTION =
-  'Delete a saved template for good. It cannot be undone. Ids come from list_templates, ' +
-  'with the name to show the user first. Messages and bulk jobs already sent with it keep ' +
+  'Delete a saved template for good. It cannot be undone. list_templates shows ' +
+  'the id and the name, so the user can check which one it is. Messages and bulk jobs already sent with it keep ' +
   'their text. ' +
   TEMPLATE_RULE
 

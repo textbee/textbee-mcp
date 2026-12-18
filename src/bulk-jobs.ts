@@ -45,7 +45,7 @@ export const PAUSE_BULK_JOB_DESCRIPTION =
   BULK_RULE
 
 export const RESUME_BULK_JOB_DESCRIPTION =
-  'Resume a paused bulk job: textbee sends the rest of the messages again, and each one ' +
+  'Resume a paused bulk job: textbee goes on with the messages not sent yet, and each one ' +
   'counts against the plan. Check with the user first. ' +
   BULK_RULE
 
@@ -73,7 +73,7 @@ export const createBulkJobShape = {
     .optional()
     .describe(
       'The text of every message, with variables as {{ name }} or {{ name | default }}, for ' +
-        'example "Hi {{ first_name | there }}, your code is {{ code }}." Give message or ' +
+        'example "Hi {{ first_name | there }}, order {{ order_id }} is ready." Give message or ' +
         'template_id, not both.',
     ),
   template_id: z
