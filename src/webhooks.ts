@@ -32,9 +32,8 @@ export const CREATE_WEBHOOK_DESCRIPTION =
   WEBHOOK_RULE
 
 export const UPDATE_WEBHOOK_DESCRIPTION =
-  'Change a webhook: URL, events, name, devices, on or off, or a new signing secret (shown ' +
-  'once). Ids come from list_webhooks. enabled false stops deliveries. When textbee is ' +
-  'connected as an app, it can change the signing secret or turn on only webhooks this app ' +
+  'Change a webhook: URL, events, name, devices, on or off, or a new signing secret. When ' +
+  'textbee is connected as an app, it can change the signing secret or turn on only webhooks this app ' +
   'added. ' +
   WEBHOOK_RULE
 

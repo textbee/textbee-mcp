@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.1 (2026-12-22)
+
+- `send_sms` no longer says that each SMS segment counts against the quota. textbee counts one message per recipient, also when a long text goes out as several segments.
+- Shorter descriptions for `send_sms`, `get_messages`, `wait_for_incoming_sms` and `update_webhook`, so the tool list takes less of the model's context. The tools work as before.
+
 ## 0.7.0 (2026-12-18)
 
 - A self-hosted server that is older than a tool now gets a clear answer: "Your textbee server does not have this feature yet. Update your textbee server to the latest version, then try again." Before, some tools said that the id was wrong. `get_plan_and_usage` now returns this as an error.
